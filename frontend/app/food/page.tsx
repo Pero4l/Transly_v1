@@ -76,6 +76,13 @@ export default function FoodStorePage() {
 
   const { isLoaded } = useGoogleMaps();
 
+  // Sync address with user.address when user loads
+  useEffect(() => {
+    if (user?.address && !address) {
+      setAddress(user.address);
+    }
+  }, [user]);
+
   useEffect(() => {
     fetchFoods();
     if (user && token) {
@@ -125,38 +132,70 @@ export default function FoodStorePage() {
     }
   };
 
-  const calculateDistance = (destAddress: string) => {
+  const getCoordinatesAndCalculateDistance = (destAddress: string) => {
     if (!isLoaded || !destAddress) return;
 
-    const service = new google.maps.DistanceMatrixService();
-    service.getDistanceMatrix(
-      {
-        origins: [settings.FOOD_ORIGIN_LOCATION],
-        destinations: [destAddress],
-        travelMode: google.maps.TravelMode.DRIVING,
-        unitSystem: google.maps.UnitSystem.METRIC,
-      },
-      (response, status) => {
-        if (
-          status === "OK" &&
-          response &&
-          response.rows[0].elements[0].status === "OK"
-        ) {
-          const distInMeters = response.rows[0].elements[0].distance.value;
-          const distInKm = distInMeters / 1000;
-          setDistance(distInKm);
+    try {
+      const geocoder = new google.maps.Geocoder();
+      
+      // Geocode destination address
+      geocoder.geocode({ address: destAddress }, (results, status) => {
+        if (status === "OK" && results && results[0]) {
+          const destLoc = results[0].geometry.location;
+          const destLat = destLoc.lat();
+          const destLng = destLoc.lng();
 
-          const base = parseFloat(settings.FOOD_BASE_FARE || "100");
-          const rate = parseFloat(settings.FOOD_PRICE_PER_KM || "200");
-          const fee = base + distInKm * rate;
-          setDeliveryFee(fee);
+          // Geocode origin kitchen address
+          geocoder.geocode({ address: settings.FOOD_ORIGIN_LOCATION }, (originResults, originStatus) => {
+            let originLat = 9.8965; // Jos center fallback
+            let originLng = 8.8583;
+
+            if (originStatus === "OK" && originResults && originResults[0]) {
+              const originLoc = originResults[0].geometry.location;
+              originLat = originLoc.lat();
+              originLng = originLoc.lng();
+            }
+
+            // Haversine distance calculation
+            const R = 6371; // km
+            const dLat = ((destLat - originLat) * Math.PI) / 180;
+            const dLon = ((destLng - originLng) * Math.PI) / 180;
+            const a =
+              Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+              Math.cos((originLat * Math.PI) / 180) *
+                Math.cos((destLat * Math.PI) / 180) *
+                Math.sin(dLon / 2) *
+                Math.sin(dLon / 2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            const d = R * c;
+            
+            const distInKm = Math.ceil(d * 10) / 10; // keep one decimal place
+            setDistance(distInKm);
+
+            const base = parseFloat(settings.FOOD_BASE_FARE || "100");
+            const rate = parseFloat(settings.FOOD_PRICE_PER_KM || "200");
+            const fee = base + distInKm * rate;
+            setDeliveryFee(fee);
+          });
         } else {
-          console.error("Distance Matrix failed:", status);
+          console.error("Geocoding failed for destination:", status);
           setDeliveryFee(parseFloat(settings.FOOD_BASE_FARE || "100"));
         }
-      },
-    );
+      });
+    } catch (error) {
+      console.error("Error in geocoding / distance calculation:", error);
+      setDeliveryFee(parseFloat(settings.FOOD_BASE_FARE || "100"));
+    }
   };
+
+  // Trigger distance calculation once address and settings are loaded
+  const hasCalculatedRef = useRef(false);
+  useEffect(() => {
+    if (isLoaded && address && settings.FOOD_ORIGIN_LOCATION && !hasCalculatedRef.current) {
+      getCoordinatesAndCalculateDistance(address);
+      hasCalculatedRef.current = true;
+    }
+  }, [isLoaded, address, settings.FOOD_ORIGIN_LOCATION]);
 
   const fetchNotifications = async () => {
     try {
@@ -661,7 +700,7 @@ export default function FoodStorePage() {
                                     autocompleteRef.current.getPlace();
                                   if (place.formatted_address) {
                                     setAddress(place.formatted_address);
-                                    calculateDistance(place.formatted_address);
+                                    getCoordinatesAndCalculateDistance(place.formatted_address);
                                   }
                                 }
                               }}
@@ -669,6 +708,7 @@ export default function FoodStorePage() {
                               <input
                                 value={address}
                                 onChange={(e) => setAddress(e.target.value)}
+                                onBlur={() => getCoordinatesAndCalculateDistance(address)}
                                 className="w-full bg-slate-50 border-0 rounded-xl pl-10 pr-4 py-4 text-sm font-medium focus:ring-0 focus:outline-none transition-all"
                                 placeholder="Enter Jos drop-off location"
                               />
@@ -677,6 +717,7 @@ export default function FoodStorePage() {
                             <input
                               value={address}
                               onChange={(e) => setAddress(e.target.value)}
+                              onBlur={() => getCoordinatesAndCalculateDistance(address)}
                               className="w-full bg-slate-50 border-0 rounded-xl pl-10 pr-4 py-4 text-sm font-medium focus:ring-0 focus:outline-none transition-all"
                               placeholder="Loading maps..."
                             />

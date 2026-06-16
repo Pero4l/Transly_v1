@@ -13,6 +13,7 @@ import dynamic from "next/dynamic";
 import type { MapPickerProps } from "@/components/shipments/MapPicker";
 import { Autocomplete } from "@react-google-maps/api";
 import { useRef } from "react";
+import { apiFetch } from "@/lib/api";
 import { useGoogleMaps } from "@/components/providers/GoogleMapsProvider";
 
 
@@ -83,9 +84,7 @@ export default function RequestPage() {
 
   const fetchRates = async () => {
     try {
-        const res = await fetch("https://transly-wr1m.onrender.com/shipments/settings/pricing", {
-            headers: { Authorization: `Bearer ${token}` }
-        });
+        const res = await apiFetch("/shipments/settings/pricing", {}, token);
         const data = await res.json();
         if (data.success && data.settings) {
             setRates({
@@ -159,19 +158,15 @@ export default function RequestPage() {
     setLoading(true);
     
     try {
-      const res = await fetch("https://transly-wr1m.onrender.com/shipments", {
+      const res = await apiFetch("/shipments", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
         body: JSON.stringify({ 
             ...formData, 
             distance,
             originCoords: coords.origin,
             destCoords: coords.destination
         }),
-      });
+      }, token);
       
       const sessionData = await res.json();
 
@@ -179,14 +174,10 @@ export default function RequestPage() {
         toast.success("Shipment securely logged! Generating invoice...");
         
         // IMMEDIATE PAYMENT TRIGGER
-        const payRes = await fetch("https://transly-wr1m.onrender.com/payment/initialize", {
+        const payRes = await apiFetch("/payment/initialize", {
             method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${token}`,
-            },
             body: JSON.stringify({ shipmentId: sessionData.shipment.id })
-        });
+        }, token);
         
         const payData = await payRes.json();
         if (payData.success && payData.authorization_url) {

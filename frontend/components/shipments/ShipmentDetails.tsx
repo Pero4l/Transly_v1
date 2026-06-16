@@ -8,6 +8,7 @@ import { useState } from "react";
 
 import { useSession } from "@/lib/sessionContext";
 import { toast } from "sonner";
+import { apiFetch } from "@/lib/api";
 
 interface ShipmentDetailsProps {
   shipment: any;
@@ -20,11 +21,10 @@ export function ShipmentDetails({ shipment }: ShipmentDetailsProps) {
   const handleLatePayment = async () => {
     try {
       setLoading(true);
-      const res = await fetch("https://transly-wr1m.onrender.com/payment/initialize", {
+      const res = await apiFetch("/payment/initialize", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ shipmentId: shipment.id })
-      });
+      }, token);
       const data = await res.json();
       if (data.success && data.authorization_url) {
         window.location.href = data.authorization_url;

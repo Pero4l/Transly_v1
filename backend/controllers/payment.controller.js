@@ -1,4 +1,4 @@
-const { Shipment, User, Notification } = require('../models');
+const { Shipment, User, Notification, FoodOrder } = require('../models');
 const { initializePayment, verifyPayment } = require('../utils/paystack');
 const sendEmail = require('../utils/sendEmail');
 const { buildNotificationTemplate } = require('../utils/emailTemplates');
@@ -36,9 +36,19 @@ exports.initializeTransaction = async (req, res) => {
       return res.status(400).json({ success: false, error: 'Customer data associated with this shipment is missing' });
     }
 
-    const amount = parseFloat(shipment.price);
+    let amount = parseFloat(shipment.price);
+    if (shipment.productType === 'Food') {
+      const foodOrder = await FoodOrder.findOne({ where: { shipmentId: shipment.id } });
+      if (foodOrder) {
+        amount = parseFloat(foodOrder.totalAmount);
+      } else {
+        console.error(`[PAYMENT_INIT] Food order not found for shipment ${shipmentId}`);
+        return res.status(404).json({ success: false, error: 'Food order details not found' });
+      }
+    }
+
     if (isNaN(amount) || amount <= 0) {
-      console.error(`[PAYMENT_INIT] Invalid amount: ${shipment.price}`);
+      console.error(`[PAYMENT_INIT] Invalid amount: ${amount}`);
       return res.status(400).json({ success: false, error: 'Invalid shipment price for payment' });
     }
 
@@ -78,7 +88,10 @@ exports.verifyTransaction = async (req, res) => {
     const response = await verifyPayment(reference);
 
     if (response.data && response.data.status === 'success') {
-      const shipment = await Shipment.findOne({ where: { paymentReference: reference } });
+      const shipment = await Shipment.findOne({ 
+        where: { paymentReference: reference },
+        include: [{ model: User, as: 'customer' }]
+      });
       if (!shipment) {
          return res.status(404).json({ success: false, error: 'Corresponding shipment not found for this transaction' });
       }
@@ -90,22 +103,30 @@ exports.verifyTransaction = async (req, res) => {
       shipment.paymentStatus = 'paid';
       await shipment.save();
 
+      let paidAmount = shipment.price;
+      if (shipment.productType === 'Food') {
+        const foodOrder = await FoodOrder.findOne({ where: { shipmentId: shipment.id } });
+        if (foodOrder) {
+          paidAmount = foodOrder.totalAmount;
+        }
+      }
+
       await Notification.create({
         userId: shipment.customerId,
-        message: `Your payment of ₦${shipment.price} for shipment ${shipment.trackingNumber} was successful.`,
+        message: `Your payment of ₦${paidAmount} for shipment ${shipment.trackingNumber} was successful.`,
         type: 'success'
       });
 
       await sendEmail({
         email: shipment.customer.email,
         subject: `Payment Successful - Tracker: ${shipment.trackingNumber}`,
-        html: buildNotificationTemplate('Payment Successful', `Dear ${shipment.customer.name},\n\nWe are delighted to inform you that your payment of ₦${shipment.price} for shipment ${shipment.trackingNumber} was successfully processed.\n\nYour shipment will now be assigned to a driver for pickup. You can track its progress live on your dashboard.\n\nThank you for choosing Transly!`)
+        html: buildNotificationTemplate('Payment Successful', `Dear ${shipment.customer.name},\n\nWe are delighted to inform you that your payment of ₦${paidAmount} for shipment ${shipment.trackingNumber} was successfully processed.\n\nYour shipment will now be assigned to a driver for pickup. You can track its progress live on your dashboard.\n\nThank you for choosing Transly!`)
       }).catch(err => console.error('Payment Email Error (Customer):', err.message));
 
       await sendEmail({
         email: "translynigeria@gmail.com",
         subject: `New Payment Received - Tracker: ${shipment.trackingNumber}`,
-        html: buildNotificationTemplate('New Payment Received', `Hello Admin,\n\nA new payment of ₦${shipment.price} has successfully been securely processed for shipment ${shipment.trackingNumber} belonging to ${shipment.customer.name}.\n\nThe funds have been cleared and the shipment is fully authenticated and ready for dispatch assignment.\n\nBest regards,\nTransly System Automation`)
+        html: buildNotificationTemplate('New Payment Received', `Hello Admin,\n\nA new payment of ₦${paidAmount} has successfully been securely processed for shipment ${shipment.trackingNumber} belonging to ${shipment.customer.name}.\n\nThe funds have been cleared and the shipment is fully authenticated and ready for dispatch assignment.\n\nBest regards,\nTransly System Automation`)
       }).catch(err => console.error('Payment Email Error (Admin):', err.message));
 
       res.status(200).json({ success: true, message: 'Payment verified and shipment updated' });
@@ -135,23 +156,31 @@ exports.paystackWebhook = async (req, res) => {
             shipment.paymentStatus = 'paid';
             await shipment.save();
 
+            let paidAmount = shipment.price;
+            if (shipment.productType === 'Food') {
+              const foodOrder = await FoodOrder.findOne({ where: { shipmentId: shipment.id } });
+              if (foodOrder) {
+                paidAmount = foodOrder.totalAmount;
+              }
+            }
+
             // Emit Notifications
             await Notification.create({
               userId: shipment.customerId,
-              message: `Your payment of ₦${shipment.price} via Webhook for shipment ${shipment.trackingNumber} was successful.`,
+              message: `Your payment of ₦${paidAmount} via Webhook for shipment ${shipment.trackingNumber} was successful.`,
               type: 'success'
             });
 
             await sendEmail({
               email: shipment.customer.email,
               subject: `Payment Successful - Tracker: ${shipment.trackingNumber}`,
-              html: buildNotificationTemplate('Payment Successful', `Dear ${shipment.customer.name},\n\nWe are delighted to inform you that your payment of ₦${shipment.price} for shipment ${shipment.trackingNumber} was successfully processed.\n\nYour shipment will now be assigned to a driver for pickup. You can track its progress live on your dashboard.\n\nThank you for choosing Transly!`)
+              html: buildNotificationTemplate('Payment Successful', `Dear ${shipment.customer.name},\n\nWe are delighted to inform you that your payment of ₦${paidAmount} for shipment ${shipment.trackingNumber} was successfully processed.\n\nYour shipment will now be assigned to a driver for pickup. You can track its progress live on your dashboard.\n\nThank you for choosing Transly!`)
             }).catch(err => console.error('Payment Email Error (Customer Webhook):', err.message));
 
             await sendEmail({
               email: "translynigeria@gmail.com",
               subject: `New Payment Received - Tracker: ${shipment.trackingNumber}`,
-              html: buildNotificationTemplate('New Payment Received', `Hello Admin,\n\nA new payment of ₦${shipment.price} has successfully been securely processed for shipment ${shipment.trackingNumber} belonging to ${shipment.customer.name}.\n\nThe funds have been cleared and the shipment is fully authenticated and ready for dispatch assignment.\n\nBest regards,\nTransly System Automation`)
+              html: buildNotificationTemplate('New Payment Received', `Hello Admin,\n\nA new payment of ₦${paidAmount} has successfully been securely processed for shipment ${shipment.trackingNumber} belonging to ${shipment.customer.name}.\n\nThe funds have been cleared and the shipment is fully authenticated and ready for dispatch assignment.\n\nBest regards,\nTransly System Automation`)
             }).catch(err => console.error('Payment Email Error (Admin Webhook):', err.message));
         }
       }
