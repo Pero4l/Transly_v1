@@ -1,19 +1,22 @@
-import * as React from "react"
+import * as React from "react";
+import { cn } from "@/lib/cn";
 
-export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {}
+export type InputProps = React.InputHTMLAttributes<HTMLInputElement>;
 
-const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className = "", type, ...props }, ref) => {
-    return (
-      <input
-        type={type}
-        className={`flex h-11 w-full rounded-xl border-slate-200 bg-white/50 backdrop-blur-sm px-4 py-2 text-base placeholder:text-slate-400 border-2 focus:bg-white disabled:cursor-not-allowed disabled:opacity-50 transition-all duration-300 ${className}`}
-        ref={ref}
-        {...props}
-      />
-    )
-  }
-)
-Input.displayName = "Input"
+const Input = React.forwardRef<HTMLInputElement, InputProps>(({ className = "", type, ...props }, ref) => (
+  <input type={type} ref={ref} className={cn("field", className)} {...props} />
+));
+Input.displayName = "Input";
 
-export { Input }
+const Textarea = React.forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttributes<HTMLTextAreaElement>>(
+  ({ className = "", ...props }, ref) => (
+    <textarea ref={ref} className={cn("field min-h-[96px] resize-y py-2.5 leading-relaxed", className)} {...props} />
+  ),
+);
+Textarea.displayName = "Textarea";
+
+const Label = ({ className = "", ...props }: React.LabelHTMLAttributes<HTMLLabelElement>) => (
+  <label className={cn("label", className)} {...props} />
+);
+
+export { Input, Textarea, Label };

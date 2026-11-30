@@ -1,138 +1,84 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CheckCircle2, Loader2, XCircle } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Button } from "@/components/ui/Button";
-import { Card, CardContent } from "@/components/ui/Card";
+import { Card } from "@/components/ui/Card";
+import { apiFetch } from "@/lib/api";
+import { cn } from "@/lib/cn";
 
-import { Suspense } from "react";
+type Status = "loading" | "success" | "error" | "already_verified";
+
+const VIEWS: Record<Status, { icon: typeof CheckCircle2; tone: string; title: string }> = {
+  loading: { icon: Loader2, tone: "bg-orange-50 text-orange-600", title: "Confirming your payment" },
+  success: { icon: CheckCircle2, tone: "bg-emerald-50 text-emerald-600", title: "Payment successful" },
+  already_verified: { icon: CheckCircle2, tone: "bg-sky-50 text-sky-600", title: "Payment already confirmed" },
+  error: { icon: XCircle, tone: "bg-red-50 text-red-600", title: "We couldn't confirm your payment" },
+};
 
 function VerificationContent() {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const reference = searchParams.get("reference");
-  
-  const [status, setStatus] = useState<"loading" | "success" | "error" | "already_verified">("loading");
-  const [message, setMessage] = useState("We are verifying your transaction with Paystack...");
+  const reference = useSearchParams().get("reference");
+  const [status, setStatus] = useState<Status>(reference ? "loading" : "error");
+  const [message, setMessage] = useState(
+    reference ? "This only takes a moment — please don't close this page." : "No transaction reference was provided.",
+  );
 
   useEffect(() => {
-    if (!reference) {
-      setStatus("error");
-      setMessage("No transaction reference provided.");
-      return;
-    }
-
-    const verifyTransaction = async () => {
-      try {
-        const token = localStorage.getItem("transly_token");
-        const res = await fetch("https://transly-wr1m.onrender.com/payment/verify", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ reference }),
-        });
-
-        const data = await res.json();
-        if (data.success) {
-          if (data.message === 'Payment was already verified and processed.') {
-            setStatus("already_verified");
-            setMessage("Your transaction has already been verified previously.");
-          } else {
-            setStatus("success");
-            setMessage("Payment verified successfully! Your shipment will now be dispatched.");
-          }
-        } else {
+    if (!reference) return;
+    apiFetch("/payment/verify", { method: "POST", body: JSON.stringify({ reference }) })
+      .then((res) => res.json())
+      .then((data) => {
+        if (!data.success) {
           setStatus("error");
-          setMessage(data.error || "Payment verification failed.");
+          setMessage(data.error || "The payment could not be verified.");
+        } else if (data.message === "Payment was already verified and processed.") {
+          setStatus("already_verified");
+          setMessage("This transaction was confirmed earlier. Nothing else to do.");
+        } else {
+          setStatus("success");
+          setMessage("Thanks! Your order is confirmed and will be dispatched shortly.");
         }
-      } catch (err) {
+      })
+      .catch(() => {
         setStatus("error");
-        setMessage("A network error occurred while verifying the payment.");
-      }
-    };
-
-    verifyTransaction();
+        setMessage("A network error occurred while confirming your payment.");
+      });
   }, [reference]);
 
+  const { icon: Icon, tone, title } = VIEWS[status];
+
   return (
-    <div className="min-h-screen bg-slate-50 pb-12 overflow-x-hidden w-full">
-      <Navbar />
-      
-      <main className="container mx-auto px-4 py-16 flex justify-center items-center">
-         <Card className="max-w-md w-full text-center border-0 shadow-2xl shadow-orange-950/5 rounded-3xl overflow-hidden relative">
-            <div className="h-2 w-full bg-gradient-to-r from-orange-400 to-orange-600 absolute top-0 left-0" />
-            <CardContent className="pt-12 pb-10 px-8 flex flex-col items-center">
-                {status === "loading" && (
-                    <>
-                        <div className="bg-orange-50 p-6 rounded-full mb-6">
-                            <Loader2 className="h-12 w-12 text-orange-600 animate-spin" />
-                        </div>
-                        <h2 className="text-2xl font-black text-slate-900 mb-2 font-display">Verifying Payment</h2>
-                        <p className="text-slate-500">{message}</p>
-                    </>
-                )}
-
-                {status === "success" && (
-                    <>
-                        <div className="bg-emerald-50 p-6 rounded-full mb-6">
-                            <CheckCircle2 className="h-12 w-12 text-emerald-500" />
-                        </div>
-                        <h2 className="text-2xl font-black text-slate-900 mb-2 font-display">Transaction Verified</h2>
-                        <p className="text-slate-500 mb-8">{message}</p>
-                        
-                        <Button onClick={() => router.push("/dashboard")} className="w-full bg-slate-900 hover:bg-slate-800 text-white h-12 rounded-xl font-bold">
-                            Return to Dashboard
-                        </Button>
-                    </>
-                )}
-
-                {status === "already_verified" && (
-                    <>
-                        <div className="bg-blue-50 p-6 rounded-full mb-6">
-                            <CheckCircle2 className="h-12 w-12 text-blue-500" />
-                        </div>
-                        <h2 className="text-2xl font-black text-slate-900 mb-2 font-display">Payment Already Verified</h2>
-                        <p className="text-slate-500 mb-8">{message}</p>
-                        
-                        <Button onClick={() => router.push("/dashboard")} className="w-full bg-slate-900 hover:bg-slate-800 text-white h-12 rounded-xl font-bold">
-                            Return to Dashboard
-                        </Button>
-                    </>
-                )}
-
-                {status === "error" && (
-                    <>
-                        <div className="bg-red-50 p-6 rounded-full mb-6">
-                            <XCircle className="h-12 w-12 text-red-500" />
-                        </div>
-                        <h2 className="text-2xl font-black text-slate-900 mb-2 font-display">Verification Failed</h2>
-                        <p className="text-slate-500 mb-8">{message}</p>
-                        
-                        <Button onClick={() => router.push("/dashboard")} className="w-full border-2 border-slate-200 text-slate-700 bg-white hover:bg-slate-50 h-12 rounded-xl font-bold">
-                            Go to Dashboard and Contact Support
-                        </Button>
-                    </>
-                )}
-            </CardContent>
-         </Card>
-      </main>
-    </div>
+    <Card className="w-full max-w-md p-10 text-center animate-fade-up">
+      <div className={cn("mx-auto flex h-16 w-16 items-center justify-center rounded-2xl", tone)}>
+        <Icon className={cn("h-8 w-8", status === "loading" && "animate-spin")} />
+      </div>
+      <h1 className="mt-6 text-2xl font-bold tracking-tight text-slate-900">{title}</h1>
+      <p className="mt-2 text-slate-500">{message}</p>
+      {reference && status !== "loading" && <p className="mt-4 font-mono text-xs text-slate-400">Ref: {reference}</p>}
+      {status !== "loading" && (
+        <div className="mt-8 flex flex-col gap-2">
+          <Button size="lg" onClick={() => router.push("/dashboard")}>Go to dashboard</Button>
+          {status === "error" && (
+            <Button size="lg" variant="outline" onClick={() => router.push("/chat")}>Contact support</Button>
+          )}
+        </div>
+      )}
+    </Card>
   );
 }
 
 export default function VerificationPage() {
   return (
-    <Suspense fallback={
-        <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50">
-            <Loader2 className="h-8 w-8 text-orange-600 animate-spin mb-4" />
-            <p className="text-slate-500 font-medium">Preparing verification portal...</p>
-        </div>
-    }>
-        <VerificationContent />
-    </Suspense>
+    <div className="min-h-screen bg-slate-50">
+      <Navbar />
+      <main className="flex justify-center px-4 py-16 sm:py-24">
+        <Suspense fallback={<Loader2 className="h-8 w-8 animate-spin text-orange-600" />}>
+          <VerificationContent />
+        </Suspense>
+      </main>
+    </div>
   );
 }

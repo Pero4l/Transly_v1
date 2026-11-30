@@ -1,132 +1,144 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { AlertCircle, PackageSearch, Search } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
-import { Card, CardContent } from "@/components/ui/Card";
-import { Badge } from "@/components/ui/Badge";
-import { Search, MapPin, CheckCircle2, Clock, Truck, Package, AlertCircle, Loader2 } from "lucide-react";
-import { toast } from "sonner";
+import { Card } from "@/components/ui/Card";
+import { StatusBadge } from "@/components/ui/Badge";
+import { Skeleton } from "@/components/ui/Feedback";
+import { ShipmentTimeline, RouteSummary } from "@/components/shipments/ShipmentTimeline";
+import { apiFetch } from "@/lib/api";
+import { formatDateTime } from "@/lib/format";
 
-export default function TrackingPage() {
-  const [trackingNumber, setTrackingNumber] = useState("");
+function TrackingContent() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const initial = params.get("number") || "";
+  const [trackingNumber, setTrackingNumber] = useState(initial);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [shipment, setShipment] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!trackingNumber) return;
-    
+  const lookup = useCallback(async (raw: string) => {
+    const number = raw.trim();
+    if (!number) return;
     setLoading(true);
     setError("");
     setShipment(null);
-
     try {
-      const res = await fetch(`https://transly-wr1m.onrender.com/shipments/track/${trackingNumber}`);
+      const res = await apiFetch(`/shipments/track/${encodeURIComponent(number)}`);
       const data = await res.json();
-      if (data.success) {
-        setShipment(data.shipment);
-      } else {
-        const errorMsg = data.error || "Tracking number not found";
-        setError(errorMsg);
-        toast.error(errorMsg);
-      }
-    } catch (err) {
-      const errorMsg = "Failed to fetch tracking information. Please try again.";
-      setError(errorMsg);
-      toast.error(errorMsg);
+      if (data.success) setShipment(data.shipment);
+      else setError(data.error || "We couldn't find a shipment with that tracking number.");
+    } catch {
+      setError("We couldn't reach the tracking service. Please try again.");
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    if (initial) {
+      setTrackingNumber(initial);
+      lookup(initial);
+    }
+  }, [initial, lookup]);
+
+  const onSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = trackingNumber.trim();
+    if (!q) return;
+    // Keep the URL shareable; the effect above performs the lookup
+    if (q === initial) lookup(q);
+    else router.replace(`/tracking?number=${encodeURIComponent(q)}`);
   };
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <Navbar />
-      
-      <main className="container mx-auto px-4 py-12 max-w-3xl">
-        <div className="text-center mb-10">
-          <h1 className="text-3xl font-bold text-slate-900 mb-4">Track your package</h1>
-          <form onSubmit={handleSearch} className="flex max-w-xl mx-auto gap-2">
-            <Input 
-              value={trackingNumber} 
-              onChange={(e) => setTrackingNumber(e.target.value)} 
-              placeholder="Enter tracking number (e.g. TRK-123456)" 
-              className="h-12 text-md"
-            />
-            <Button type="submit" size="lg" className="px-8 h-12 font-bold" disabled={loading}>
-              {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Search className="h-4 w-4 mr-2" />}
-              {loading ? "Searching..." : "Track"}
+    <>
+      <section className="relative overflow-hidden border-b border-slate-200/70 bg-white">
+        <div className="pointer-events-none absolute inset-0 bg-grid [mask-image:radial-gradient(ellipse_70%_80%_at_50%_0%,black,transparent)]" />
+        <div className="relative mx-auto max-w-3xl px-4 py-14 text-center sm:py-20">
+          <div className="mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-50 text-orange-600 ring-1 ring-orange-100">
+            <PackageSearch className="h-6 w-6" />
+          </div>
+          <h1 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">Track your package</h1>
+          <p className="mt-3 text-slate-500">Enter the tracking number from your confirmation to see live status.</p>
+          <form onSubmit={onSubmit} className="mx-auto mt-8 flex max-w-xl flex-col gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-[var(--shadow-card)] sm:flex-row">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                value={trackingNumber}
+                onChange={(e) => setTrackingNumber(e.target.value)}
+                placeholder="e.g. TRK-123456"
+                aria-label="Tracking number"
+                className="h-12 w-full rounded-xl bg-transparent pl-9 pr-3 font-mono text-[15px] uppercase tracking-wide text-slate-900 placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400"
+              />
+            </div>
+            <Button type="submit" size="lg" loading={loading} className="h-12 px-8">
+              {loading ? "Searching…" : "Track"}
             </Button>
           </form>
         </div>
+      </section>
 
+      <div className="mx-auto w-full max-w-3xl px-4 py-10">
+        {loading && (
+          <Card className="space-y-6 p-6">
+            <Skeleton className="h-6 w-48" />
+            <Skeleton className="h-12 w-full" />
+            <Skeleton className="h-24 w-full" />
+          </Card>
+        )}
 
-        {shipment && (
-          <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
-            <Card className="border-0 shadow-sm mb-6 overflow-hidden">
-               <div className="bg-orange-600 h-2 w-full" />
-              <CardContent className="p-6">
-                <div className="flex flex-col md:flex-row justify-between md:items-center gap-4 py-2 border-b border-slate-100 pb-6 mb-6">
-                  <div>
-                    <h2 className="text-xl font-bold text-slate-900 mb-1">{shipment.trackingNumber}</h2>
-                    <p className="text-sm text-slate-500">Standard Delivery</p>
-                  </div>
-                  <div className="flex flex-col md:items-end">
-                    <Badge 
-                      variant={shipment.status === 'delivered' ? 'success' : shipment.status === 'in_transit' ? 'warning' : 'default'} 
-                      className="w-fit mb-1 px-3 py-1 text-sm uppercase tracking-wider"
-                    >
-                      {shipment.status.replace('_', ' ')}
-                    </Badge>
-                    <p className="text-sm font-medium text-slate-700">Last updated: {new Date(shipment.updatedAt).toLocaleDateString()} {new Date(shipment.updatedAt).toLocaleTimeString()}</p>
-                  </div>
-                </div>
-
-                <div className="flex flex-col md:flex-row justify-between mb-8 gap-4 px-4 py-4 bg-slate-50 rounded-xl border border-slate-100">
-                  <div className="flex items-center">
-                    <MapPin className="h-5 w-5 text-slate-400 mr-2" />
-                    <div>
-                      <p className="text-xs text-slate-500 uppercase font-semibold">Origin</p>
-                      <p className="text-sm font-medium text-slate-900">{shipment.origin}</p>
-                    </div>
-                  </div>
-                  <div className="hidden md:flex items-center px-4 w-full max-w-[200px]">
-                    <div className="h-px bg-slate-300 w-full" />
-                    <Truck className="h-5 w-5 text-slate-400 mx-2 flex-shrink-0" />
-                    <div className="h-px bg-slate-300 w-full" />
-                  </div>
-                  <div className="flex items-center">
-                    <MapPin className="h-5 w-5 text-orange-600 mr-2" />
-                    <div>
-                      <p className="text-xs text-slate-500 uppercase font-semibold">Destination</p>
-                      <p className="text-sm font-medium text-slate-900">{shipment.destination}</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-6 pl-4 md:pl-8">
-                  <h3 className="text-lg font-bold text-slate-900 mb-4">Status Update</h3>
-                  <div className="relative border-l border-slate-200 ml-3 py-1">
-                    <div className="relative pl-8 mb-2">
-                       <span className="absolute -left-[1.1rem] top-1 flex h-8 w-8 items-center justify-center rounded-full ring-8 ring-white bg-orange-600 text-white shadow-md">
-                          <CheckCircle2 className="h-5 w-5" />
-                       </span>
-                       <div className="flex flex-col">
-                          <h4 className="text-base font-bold text-slate-900 uppercase tracking-tight">{shipment.status.replace('_', ' ')}</h4>
-                          <span className="text-xs text-slate-500">{new Date(shipment.updatedAt).toLocaleString()}</span>
-                          <p className="text-sm text-slate-600 mt-1">Package is currently {shipment.status.replace('_', ' ')}.</p>
-                       </div>
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+        {error && !loading && (
+          <div className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-5 animate-fade-up">
+            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-500" />
+            <div>
+              <p className="font-semibold text-red-800">Shipment not found</p>
+              <p className="text-sm text-red-700">{error} Double-check the number and try again.</p>
+            </div>
           </div>
         )}
-      </main>
+
+        {shipment && !loading && (
+          <Card className="overflow-hidden animate-fade-up">
+            <div className="flex flex-col gap-4 border-b border-slate-100 p-6 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Tracking number</p>
+                <p className="mt-1 font-mono text-xl font-bold text-slate-900">{shipment.trackingNumber}</p>
+              </div>
+              <div className="sm:text-right">
+                <StatusBadge status={shipment.status} />
+                {shipment.updatedAt && <p className="mt-1.5 text-xs text-slate-500">Updated {formatDateTime(shipment.updatedAt)}</p>}
+              </div>
+            </div>
+            <div className="border-b border-slate-100 p-6">
+              <ShipmentTimeline status={shipment.status} />
+            </div>
+            <div className="p-6">
+              <RouteSummary origin={shipment.origin} destination={shipment.destination} />
+            </div>
+          </Card>
+        )}
+
+        {!shipment && !loading && !error && (
+          <p className="text-center text-sm text-slate-400">Your shipment&apos;s progress will appear here.</p>
+        )}
+      </div>
+    </>
+  );
+}
+
+export default function TrackingPage() {
+  return (
+    <div className="min-h-screen bg-slate-50">
+      <Navbar />
+      <Suspense fallback={null}>
+        <TrackingContent />
+      </Suspense>
     </div>
   );
 }

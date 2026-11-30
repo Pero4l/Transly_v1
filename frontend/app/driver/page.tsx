@@ -1,193 +1,173 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { CheckCircle2, Navigation, Package, PackageCheck, Phone, Route, Truck } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Button } from "@/components/ui/Button";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/Card";
-import { Badge } from "@/components/ui/Badge";
-import { MapPin, Navigation, PackageCheck, Phone, CheckCircle, Package, Loader2 } from "lucide-react";
-import { toast } from "sonner";
-import { useRouter } from "next/navigation";
+import { Card } from "@/components/ui/Card";
+import { StatusBadge } from "@/components/ui/Badge";
+import { EmptyState, Skeleton, StatCard } from "@/components/ui/Feedback";
+import { RouteSummary, ShipmentTimeline } from "@/components/shipments/ShipmentTimeline";
 import { useSession } from "@/lib/sessionContext";
+import { apiFetch } from "@/lib/api";
+import { timeAgo } from "@/lib/format";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Shipment = any;
+
+const NEXT_ACTION: Record<string, { to: string; label: string; icon: typeof Package }> = {
+  assigned: { to: "picked_up", label: "Confirm pickup", icon: Package },
+  picked_up: { to: "in_transit", label: "Start delivery", icon: Navigation },
+  in_transit: { to: "delivered", label: "Mark delivered", icon: PackageCheck },
+};
+
+const directionsUrl = (destination: string) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`;
 
 export default function DriverDashboardPage() {
   const { user, token, loading: sessionLoading } = useSession();
-  const [shipments, setShipments] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [actionLoading, setActionLoading] = useState(false);
   const router = useRouter();
+  const [shipments, setShipments] = useState<Shipment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
 
-  const fetchDriverShipments = async () => {
-    if (sessionLoading) return;
-    if (!token || user?.role !== "driver") {
-      router.push("/login");
-      return;
-    }
-    
+  const load = useCallback(async () => {
     try {
-      const res = await fetch("https://transly-wr1m.onrender.com/shipments", {
-        headers: { Authorization: `Bearer ${token}` },
-        credentials: "include"
-      });
+      const res = await apiFetch("/shipments", {}, token);
       const data = await res.json();
-      if (data.success) {
-        setShipments(data.shipments);
-      }
-    } catch (err) {
-      console.error(err);
+      if (data.success) setShipments(data.shipments || []);
+    } catch {
+      toast.error("Couldn't load your deliveries.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [token]);
 
   useEffect(() => {
-    if (!sessionLoading) {
-        fetchDriverShipments();
-    }
-  }, [sessionLoading, user]);
+    if (sessionLoading) return;
+    if (!user) return router.push("/login");
+    if (user.role !== "driver") return router.push(user.role === "admin" ? "/admin" : "/dashboard");
+    load();
+  }, [sessionLoading, user, router, load]);
 
-  const updateStatus = async (id: number, status: string) => {
-    setActionLoading(true);
+  const updateStatus = async (id: string, status: string) => {
+    setUpdatingId(id);
     try {
-      const res = await fetch(`https://transly-wr1m.onrender.com/shipments/${id}/status`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
-        },
-        credentials: "include",
-        body: JSON.stringify({ status })
-      });
+      const res = await apiFetch(`/shipments/${id}/status`, { method: "PUT", body: JSON.stringify({ status }) }, token);
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        toast.success(`Shipment status updated to ${status.replace("_", " ")}`);
-        fetchDriverShipments();
+        toast.success(status === "delivered" ? "Delivery completed — great job!" : "Status updated");
+        setShipments((prev) => prev.map((s) => (s.id === id ? { ...s, status, updatedAt: new Date().toISOString() } : s)));
       } else {
-        const err = await res.json();
-        toast.error(err.error || "Update failed");
+        toast.error(data.error || "Update failed");
       }
-    } catch (err) {
-      toast.error("An error occurred while updating status");
-      console.error(err);
+    } catch {
+      toast.error("Network error while updating status.");
     } finally {
-      setActionLoading(false);
+      setUpdatingId(null);
     }
   };
 
-  if (loading) return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50">
-        <Loader2 className="h-10 w-10 animate-spin text-orange-600 mb-4" />
-        <p className="text-slate-500 font-bold tracking-tight">Syncing your routes...</p>
-    </div>
-  );
-
-  const activeShipments = shipments.filter(s => s.status === 'assigned' || s.status === 'picked_up' || s.status === 'in_transit');
-  const pastShipments = shipments.filter(s => s.status === 'delivered');
+  const active = shipments.filter((s) => ["assigned", "picked_up", "in_transit"].includes(s.status));
+  const completed = shipments.filter((s) => s.status === "delivered");
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-12">
+    <div className="min-h-screen bg-slate-50 pb-16">
       <Navbar />
-      
-      <main className="container mx-auto px-4 py-8 max-w-5xl">
-        <h1 className="text-3xl font-bold text-slate-900 mb-8">Driver Portal</h1>
-
-        <div className="space-y-6">
-          <h2 className="text-xl font-bold text-slate-800 flex items-center">
-            <Navigation className="mr-2 h-5 w-5 text-orange-600" /> Active Routes
-          </h2>
-          
-          {activeShipments.length === 0 ? (
-            <Card className="bg-white border-dashed border-2 text-center py-12 shadow-sm">
-              <p className="text-slate-500 font-medium">No active deliveries currently assigned.</p>
-            </Card>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {activeShipments.map(s => (
-                <Card key={s.id} className="border-l-4 border-l-orange-500 shadow-md">
-                  <CardHeader className="pb-2">
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <CardTitle className="text-lg">{s.trackingNumber}</CardTitle>
-                        {/* <CardDescription className="font-medium text-orange-600">Earnings: ${s.price}</CardDescription> */}
-                      </div>
-                      <Badge className="uppercase tracking-wide" variant="default">
-                        {s.status.replace("_", " ")}
-                      </Badge>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="space-y-3 bg-slate-50 p-4 rounded-xl border">
-                      <div className="flex gap-3">
-                        <MapPin className="h-5 w-5 text-slate-400 shrink-0" />
-                        <div>
-                          <p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Pickup</p>
-                          <p className="text-sm font-semibold">{s.origin}</p>
-                        </div>
-                      </div>
-                      <div className="flex gap-3 pt-2 border-t border-slate-200">
-                        <Navigation className="h-5 w-5 text-blue-500 shrink-0" />
-                        <div>
-                          <p className="text-xs text-slate-500 font-medium uppercase tracking-wider">Dropoff</p>
-                          <p className="text-sm font-semibold">{s.receiverAddress || s.destination}</p>
-                          {s.receiverName && (
-                            <p className="text-xs text-slate-600 mt-1 flex items-center gap-1">
-                              <Phone className="h-3 w-3" /> {s.receiverName} ({s.receiverPhone})
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="text-sm text-slate-600">
-                      <p><span className="font-semibold text-slate-800">Package:</span> {s.productType || 'Standard Package'}</p>
-                      {s.description && <p className="italic text-slate-500 mt-1">"{s.description}"</p>}
-                    </div>
-
-                    <div className="flex gap-2 pt-2">
-                      {s.status === 'assigned' && (
-                         <Button className="w-full bg-blue-600 hover:bg-blue-700 font-bold" disabled={actionLoading} onClick={() => updateStatus(s.id, 'picked_up')}>
-                           {actionLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Package className="mr-2 h-4 w-4" />}
-                           {actionLoading ? 'Updating' : 'Picked Up'}
-                         </Button>
-                      )}
-                      {s.status === 'picked_up' && (
-                         <Button className="w-full bg-indigo-600 hover:bg-indigo-700 font-bold" disabled={actionLoading} onClick={() => updateStatus(s.id, 'in_transit')}>
-                           {actionLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Navigation className="mr-2 h-4 w-4" />}
-                           {actionLoading ? 'Updating' : 'Start Transit'}
-                         </Button>
-                      )}
-                      {s.status === 'in_transit' && (
-                         <Button className="w-full bg-emerald-600 hover:bg-emerald-700 font-bold" disabled={actionLoading} onClick={() => updateStatus(s.id, 'delivered')}>
-                           {actionLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <PackageCheck className="mr-2 h-4 w-4" />}
-                           {actionLoading ? 'Updating' : 'Mark Delivered'}
-                         </Button>
-                      )}
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          )}
+      <div className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 lg:pt-10">
+        <div className="mb-8 flex flex-col gap-1">
+          <p className="eyebrow">Driver portal</p>
+          <h1 className="text-3xl font-bold tracking-tight text-slate-900">Hi {user?.name?.split(" ")[0] || "there"}, ready to roll?</h1>
+          <p className="text-slate-500">Your assigned deliveries update in real time.</p>
         </div>
 
-        <div className="mt-12 space-y-6">
-           <h2 className="text-xl font-bold text-slate-800 flex items-center">
-            <CheckCircle className="mr-2 h-5 w-5 text-emerald-600" /> Completed Deliveries
-          </h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-             {pastShipments.map(s => (
-               <Card key={s.id} className="opacity-75 blur-[0.3px] hover:blur-none hover:opacity-100 transition-all">
-                  <CardContent className="p-4 flex justify-between items-center">
-                    <div>
-                      <p className="font-bold text-sm text-slate-900">{s.trackingNumber}</p>
-                      <p className="text-xs text-slate-500">{s.origin} → {s.destination}</p>
-                    </div>
-                    <Badge variant="success" className="text-emerald-700 border-emerald-200 bg-emerald-50">Delivered</Badge>
-                  </CardContent>
-               </Card>
-             ))}
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+          <StatCard label="Active deliveries" value={loading ? "–" : active.length} icon={Truck} tone="orange" />
+          <StatCard label="Completed" value={loading ? "–" : completed.length} icon={CheckCircle2} tone="emerald" />
+          <StatCard label="Total assigned" value={loading ? "–" : shipments.length} icon={Route} tone="sky" className="col-span-2 md:col-span-1" />
+        </div>
+
+        <h2 className="mb-4 mt-10 text-lg font-semibold text-slate-900">Active deliveries</h2>
+        {loading ? (
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Skeleton className="h-80 rounded-2xl" />
+            <Skeleton className="h-80 rounded-2xl" />
           </div>
-        </div>
-      </main>
+        ) : active.length === 0 ? (
+          <EmptyState icon={Truck} title="No active deliveries" description="New assignments will appear here as soon as dispatch assigns them to you." />
+        ) : (
+          <div className="grid gap-6 lg:grid-cols-2">
+            {active.map((s) => {
+              const action = NEXT_ACTION[s.status];
+              const dropoff = s.receiverAddress || s.destination;
+              const target = s.status === "assigned" ? s.origin : dropoff;
+              return (
+                <Card key={s.id} className="flex flex-col overflow-hidden">
+                  <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+                    <div>
+                      <p className="font-mono text-sm font-bold text-slate-900">{s.trackingNumber}</p>
+                      <p className="text-xs text-slate-500">Assigned {s.updatedAt ? timeAgo(s.updatedAt) : ""}</p>
+                    </div>
+                    <StatusBadge status={s.status} />
+                  </div>
+                  <div className="space-y-5 p-6">
+                    <ShipmentTimeline status={s.status} className="[&_ol]:md:gap-0" />
+                    <RouteSummary origin={s.origin} destination={dropoff} />
+                    <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-4 text-sm">
+                      <div>
+                        <p className="text-xs text-slate-500">Receiver</p>
+                        <p className="font-medium text-slate-900">{s.receiverName || "—"}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-slate-500">Package</p>
+                        <p className="font-medium text-slate-900">{s.productType || "Standard"}</p>
+                      </div>
+                      {s.description && <p className="col-span-2 text-xs leading-relaxed text-slate-500">{s.description}</p>}
+                    </div>
+                  </div>
+                  <div className="mt-auto flex flex-wrap gap-2 border-t border-slate-100 bg-slate-50/50 p-4">
+                    <a href={directionsUrl(target)} target="_blank" rel="noopener noreferrer" className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+                      <Navigation className="h-4 w-4" /> Directions
+                    </a>
+                    {(s.status === "assigned" ? s.senderPhone : s.receiverPhone) && (
+                      <a href={`tel:${s.status === "assigned" ? s.senderPhone : s.receiverPhone}`} className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+                        <Phone className="h-4 w-4" /> Call {s.status === "assigned" ? "sender" : "receiver"}
+                      </a>
+                    )}
+                    {action && (
+                      <Button className="w-full" onClick={() => updateStatus(s.id, action.to)} loading={updatingId === s.id} disabled={!!updatingId && updatingId !== s.id}>
+                        {updatingId !== s.id && <action.icon className="h-4 w-4" />} {action.label}
+                      </Button>
+                    )}
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        )}
+
+        {completed.length > 0 && (
+          <>
+            <h2 className="mb-4 mt-12 text-lg font-semibold text-slate-900">Completed</h2>
+            <Card className="divide-y divide-slate-100">
+              {completed.map((s) => (
+                <div key={s.id} className="flex items-center gap-4 px-5 py-4">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+                    <CheckCircle2 className="h-[18px] w-[18px]" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-mono text-sm font-semibold text-slate-900">{s.trackingNumber}</p>
+                    <p className="truncate text-xs text-slate-500">{s.origin} → {s.destination}</p>
+                  </div>
+                  <span className="hidden text-xs text-slate-400 sm:block">{s.updatedAt ? timeAgo(s.updatedAt) : ""}</span>
+                  <StatusBadge status={s.status} />
+                </div>
+              ))}
+            </Card>
+          </>
+        )}
+      </div>
     </div>
   );
 }

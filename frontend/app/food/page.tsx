@@ -1,37 +1,19 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import {
-  Utensils,
-  ShoppingCart,
-  Plus,
-  Minus,
-  X,
-  Truck,
-  User,
-  MapPin,
-  Loader2,
-  ArrowRight,
-  Menu,
-  Bell,
-  Check,
-  LayoutDashboard,
-  PackageSearch,
-  Users,
-  MessageCircle,
-  Send,
-} from "lucide-react";
-import { Button } from "@/components/ui/Button";
-import { useSession } from "@/lib/sessionContext";
-import { toast } from "sonner";
-import { apiFetch } from "@/lib/api";
-import { useGoogleMaps } from "@/components/providers/GoogleMapsProvider";
-import { Autocomplete } from "@react-google-maps/api";
-import { useRef } from "react";
-import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { getSocket } from "@/lib/socket";
-import Image from "next/image";
+import { Autocomplete } from "@react-google-maps/api";
+import { toast } from "sonner";
+import { ArrowRight, Clock, Lock, MapPin, Minus, Plus, Search, ShoppingBag, Truck, User, Utensils, X } from "lucide-react";
+import { Navbar } from "@/components/layout/Navbar";
+import { Button } from "@/components/ui/Button";
+import { Input, Label } from "@/components/ui/Input";
+import { EmptyState, Skeleton } from "@/components/ui/Feedback";
+import { useGoogleMaps } from "@/components/providers/GoogleMapsProvider";
+import { useSession } from "@/lib/sessionContext";
+import { apiFetch } from "@/lib/api";
+import { formatNaira } from "@/lib/format";
+import { cn } from "@/lib/cn";
 
 interface FoodItem {
   id: string;
@@ -41,241 +23,150 @@ interface FoodItem {
   imageUrl: string;
   isAvailable: boolean;
 }
-
 interface CartItem extends FoodItem {
   quantity: number;
+}
+
+const FALLBACK_IMAGE = "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?q=80&w=800&auto=format&fit=crop";
+const JOS_CENTER = { lat: 9.8965, lng: 8.8583 };
+// Same fallbacks the backend uses when pricing a food order
+const DEFAULT_SETTINGS = { FOOD_BASE_FARE: 100, FOOD_PRICE_PER_KM: 200, FOOD_ORIGIN_LOCATION: "Transly Kitchen, Jos" };
+
+function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
+  const R = 6371;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLon = ((b.lng - a.lng) * Math.PI) / 180;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
 export default function FoodStorePage() {
   const { user, token } = useSession();
   const router = useRouter();
-  const [foods, setFoods] = useState<FoodItem[]>([]);
-  const [cart, setCart] = useState<CartItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [isCartOpen, setIsCartOpen] = useState(false);
-  const [orderLoading, setOrderLoading] = useState(false);
-  const [notifications, setNotifications] = useState<any[]>([]);
-  const [showNotifications, setShowNotifications] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
-  // Delivery details
-  const [deliveryType, setDeliveryType] = useState<"self" | "third_party">(
-    "self",
-  );
-  const [address, setAddress] = useState(user?.address || "");
-  const [distance, setDistance] = useState(0);
-  const [deliveryFee, setDeliveryFee] = useState(0);
-  const [settings, setSettings] = useState({
-    FOOD_BASE_FARE: "100",
-    FOOD_PRICE_PER_KM: "200",
-    FOOD_ORIGIN_LOCATION: "Transly Kitchen, Jos",
-  });
-  const [receiverName, setReceiverName] = useState("");
-  const [receiverPhone, setReceiverPhone] = useState("");
-  const autocompleteRef = useRef<google.maps.places.Autocomplete | null>(null);
-
   const { isLoaded } = useGoogleMaps();
 
-  // Sync address with user.address when user loads
+  const [foods, setFoods] = useState<FoodItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState("");
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [ordering, setOrdering] = useState(false);
+
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [deliveryType, setDeliveryType] = useState<"self" | "third_party">("self");
+  const [address, setAddress] = useState("");
+  const [receiverName, setReceiverName] = useState("");
+  const [receiverPhone, setReceiverPhone] = useState("");
+  const [distance, setDistance] = useState(0);
+  const [locating, setLocating] = useState(false);
+  const autocompleteRef = useRef<google.maps.places.Autocomplete | null>(null);
+
+  // Menu + public pricing
   useEffect(() => {
-    if (user?.address && !address) {
-      setAddress(user.address);
-    }
+    apiFetch("/food")
+      .then((res) => res.json())
+      .then((data) => setFoods(Array.isArray(data) ? data : data.foodItems || []))
+      .catch(() => toast.error("We couldn't load the menu. Please refresh."))
+      .finally(() => setLoading(false));
+
+    apiFetch("/food/settings")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.success && data.settings) {
+          setSettings({
+            FOOD_BASE_FARE: Number(data.settings.FOOD_BASE_FARE ?? DEFAULT_SETTINGS.FOOD_BASE_FARE),
+            FOOD_PRICE_PER_KM: Number(data.settings.FOOD_PRICE_PER_KM ?? DEFAULT_SETTINGS.FOOD_PRICE_PER_KM),
+            FOOD_ORIGIN_LOCATION: data.settings.FOOD_ORIGIN_LOCATION || DEFAULT_SETTINGS.FOOD_ORIGIN_LOCATION,
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (user?.address) setAddress((a) => a || user.address || "");
   }, [user]);
 
-  useEffect(() => {
-    fetchFoods();
-    if (user && token) {
-      fetchNotifications();
-      fetchSettings();
-      const socket = getSocket();
-      socket.emit("join_personal_room", user.id);
-      socket.on("notification", (data: any) => {
-        setNotifications((prev) => [
-          {
-            id: `notif-${Date.now()}`,
-            message: data.message,
-            read: false,
-            createdAt: data.createdAt || new Date().toISOString(),
-            type: data.type || "info",
-          },
-          ...prev,
-        ]);
-      });
-      return () => {
-        socket.off("notification");
-      };
-    }
-  }, [user, token]);
-
-  const fetchSettings = async () => {
-    try {
-      const res = await apiFetch("/admin/settings");
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && data.settings) {
-          setSettings((prev) => ({
-            ...prev,
-            FOOD_BASE_FARE:
-              data.settings.FOOD_BASE_FARE || data.settings.BASE_FARE || "100",
-            FOOD_PRICE_PER_KM:
-              data.settings.FOOD_PRICE_PER_KM ||
-              data.settings.PRICE_PER_MILE ||
-              "200",
-            FOOD_ORIGIN_LOCATION:
-              data.settings.FOOD_ORIGIN_LOCATION || "Transly Kitchen, Jos",
-          }));
-        }
-      }
-    } catch (err) {
-      console.error("Error fetching settings:", err);
-    }
-  };
-
-  const getCoordinatesAndCalculateDistance = (destAddress: string) => {
-    if (!isLoaded || !destAddress) return;
-
-    try {
+  // Geocode kitchen + destination, then derive distance
+  const computeDistance = useCallback(
+    (destAddress: string) => {
+      if (!isLoaded || !destAddress.trim()) return;
+      setLocating(true);
       const geocoder = new google.maps.Geocoder();
-      
-      // Geocode destination address
-      geocoder.geocode({ address: destAddress }, (results, status) => {
-        if (status === "OK" && results && results[0]) {
-          const destLoc = results[0].geometry.location;
-          const destLat = destLoc.lat();
-          const destLng = destLoc.lng();
+      const geocode = (addr: string) =>
+        geocoder
+          .geocode({ address: addr, componentRestrictions: { country: "NG" } })
+          .then(({ results }) => results[0]?.geometry.location)
+          .catch(() => undefined);
 
-          // Geocode origin kitchen address
-          geocoder.geocode({ address: settings.FOOD_ORIGIN_LOCATION }, (originResults, originStatus) => {
-            let originLat = 9.8965; // Jos center fallback
-            let originLng = 8.8583;
+      Promise.all([geocode(destAddress), geocode(settings.FOOD_ORIGIN_LOCATION)])
+        .then(([dest, origin]) => {
+          if (!dest) {
+            setDistance(0);
+            return;
+          }
+          const o = origin ? { lat: origin.lat(), lng: origin.lng() } : JOS_CENTER;
+          setDistance(Math.ceil(haversineKm(o, { lat: dest.lat(), lng: dest.lng() }) * 10) / 10);
+        })
+        .finally(() => setLocating(false));
+    },
+    [isLoaded, settings.FOOD_ORIGIN_LOCATION],
+  );
 
-            if (originStatus === "OK" && originResults && originResults[0]) {
-              const originLoc = originResults[0].geometry.location;
-              originLat = originLoc.lat();
-              originLng = originLoc.lng();
-            }
-
-            // Haversine distance calculation
-            const R = 6371; // km
-            const dLat = ((destLat - originLat) * Math.PI) / 180;
-            const dLon = ((destLng - originLng) * Math.PI) / 180;
-            const a =
-              Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-              Math.cos((originLat * Math.PI) / 180) *
-                Math.cos((destLat * Math.PI) / 180) *
-                Math.sin(dLon / 2) *
-                Math.sin(dLon / 2);
-            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-            const d = R * c;
-            
-            const distInKm = Math.ceil(d * 10) / 10; // keep one decimal place
-            setDistance(distInKm);
-
-            const base = parseFloat(settings.FOOD_BASE_FARE || "100");
-            const rate = parseFloat(settings.FOOD_PRICE_PER_KM || "200");
-            const fee = base + distInKm * rate;
-            setDeliveryFee(fee);
-          });
-        } else {
-          console.error("Geocoding failed for destination:", status);
-          setDeliveryFee(parseFloat(settings.FOOD_BASE_FARE || "100"));
-        }
-      });
-    } catch (error) {
-      console.error("Error in geocoding / distance calculation:", error);
-      setDeliveryFee(parseFloat(settings.FOOD_BASE_FARE || "100"));
-    }
-  };
-
-  // Trigger distance calculation once address and settings are loaded
-  const hasCalculatedRef = useRef(false);
+  // Recalculate when the cart opens with a saved address, or once pricing/origin settings arrive
   useEffect(() => {
-    if (isLoaded && address && settings.FOOD_ORIGIN_LOCATION && !hasCalculatedRef.current) {
-      getCoordinatesAndCalculateDistance(address);
-      hasCalculatedRef.current = true;
-    }
-  }, [isLoaded, address, settings.FOOD_ORIGIN_LOCATION]);
-
-  const fetchNotifications = async () => {
-    try {
-      const res = await apiFetch("/notifications", {}, token);
-      const data = await res.json();
-      if (data.success) setNotifications(data.notifications);
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const markAllAsRead = async () => {
-    try {
-      const res = await apiFetch(
-        "/notifications/read-all",
-        { method: "PUT" },
-        token,
-      );
-      if (res.ok)
-        setNotifications(notifications.map((n) => ({ ...n, read: true })));
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const unreadCount = notifications.filter((n) => !n.read).length;
-
-  const fetchFoods = async () => {
-    try {
-      const res = await apiFetch("/food");
-      const data = await res.json();
-      setFoods(data);
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to fetch menu");
-    } finally {
-      setLoading(false);
-    }
-  };
+    if (cartOpen && address) computeDistance(address);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartOpen, computeDistance]);
 
   const addToCart = (food: FoodItem) => {
     setCart((prev) => {
-      const existing = prev.find((item) => item.id === food.id);
-      if (existing) {
-        return prev.map((item) =>
-          item.id === food.id ? { ...item, quantity: item.quantity + 1 } : item,
-        );
-      }
+      const existing = prev.find((i) => i.id === food.id);
+      if (existing) return prev.map((i) => (i.id === food.id ? { ...i, quantity: i.quantity + 1 } : i));
       return [...prev, { ...food, quantity: 1 }];
     });
-    toast.success(`${food.name} added to cart`);
+    toast.success(`${food.name} added`, {
+      action: { label: "View cart", onClick: () => setCartOpen(true) },
+    });
   };
 
-  const updateQuantity = (id: string, delta: number) => {
-    setCart((prev) =>
-      prev
-        .map((item) => {
-          if (item.id === id) {
-            const newQty = Math.max(0, item.quantity + delta);
-            return { ...item, quantity: newQty };
-          }
-          return item;
-        })
-        .filter((item) => item.quantity > 0),
-    );
-  };
+  const updateQuantity = (id: string, delta: number) =>
+    setCart((prev) => prev.map((i) => (i.id === id ? { ...i, quantity: i.quantity + delta } : i)).filter((i) => i.quantity > 0));
 
-  const total = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const qtyInCart = (id: string) => cart.find((i) => i.id === id)?.quantity || 0;
+  const itemCount = cart.reduce((n, i) => n + i.quantity, 0);
+  const subtotal = cart.reduce((sum, i) => sum + Number(i.price) * i.quantity, 0);
+  const deliveryFee = settings.FOOD_BASE_FARE + distance * settings.FOOD_PRICE_PER_KM;
+
+  const visibleFoods = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? foods.filter((f) => `${f.name} ${f.description}`.toLowerCase().includes(q)) : foods;
+  }, [foods, query]);
+
+  // Lock page scroll while the drawer is open
+  useEffect(() => {
+    document.body.style.overflow = cartOpen ? "hidden" : "";
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [cartOpen]);
 
   const placeOrder = async () => {
-    if (!token || !user) {
-      toast.error("Please login to place an order");
+    if (!user) {
+      toast.error("Please sign in to place your order.");
+      router.push("/login");
       return;
     }
-    if (!address) {
-      toast.error("Please provide a delivery address");
+    if (!address.trim()) {
+      toast.error("Add a delivery address.");
+      return;
+    }
+    if (deliveryType === "third_party" && (!receiverName.trim() || !receiverPhone.trim())) {
+      toast.error("Add the receiver's name and phone number.");
       return;
     }
 
-    setOrderLoading(true);
+    setOrdering(true);
     try {
       const res = await apiFetch(
         "/foodOrders",
@@ -286,561 +177,304 @@ export default function FoodStorePage() {
             deliveryAddress: address,
             receiverName: deliveryType === "self" ? user.name : receiverName,
             receiverPhone: deliveryType === "self" ? user.phone : receiverPhone,
-            items: cart.map((item) => ({
-              foodItemId: item.id,
-              quantity: item.quantity,
-            })),
-            distance: distance,
+            items: cart.map((i) => ({ foodItemId: i.id, quantity: i.quantity })),
+            distance,
           }),
         },
         token,
       );
-
-      if (res.ok) {
-        const orderData = await res.json();
-        const shipmentId = orderData.shipmentId;
-
-        if (shipmentId) {
-          toast.success("Order placed! Initializing payment...");
-          try {
-            const payRes = await apiFetch(
-              "/payment/initialize",
-              {
-                method: "POST",
-                body: JSON.stringify({ shipmentId }),
-              },
-              token,
-            );
-
-            if (payRes.ok) {
-              const payData = await payRes.json();
-              if (payData.authorization_url) {
-                // Redirect to Paystack
-                window.location.href = payData.authorization_url;
-                return;
-              }
-            } else {
-              toast.error(
-                "Failed to initialize payment, please pay from dashboard",
-              );
-            }
-          } catch (payErr) {
-            console.error("Payment Init Error:", payErr);
-            toast.error("An error occurred during payment setup");
-          }
-        } else {
-          toast.success("Order placed successfully!");
-        }
-
-        setCart([]);
-        setIsCartOpen(false);
-        router.push("/dashboard");
-      } else {
-        const errData = await res.json();
-        toast.error(errData.message || "Failed to place order");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.message || "We couldn't place your order.");
+        return;
       }
-    } catch (err) {
-      console.error(err);
-      toast.error("An error occurred");
+
+      if (data.shipmentId) {
+        toast.success("Order placed! Taking you to payment…");
+        const payRes = await apiFetch("/payment/initialize", { method: "POST", body: JSON.stringify({ shipmentId: data.shipmentId }) }, token);
+        const payData = await payRes.json().catch(() => ({}));
+        if (payRes.ok && payData.authorization_url) {
+          window.location.href = payData.authorization_url;
+          return;
+        }
+        toast.error("Payment couldn't start — you can pay from your dashboard.");
+      } else {
+        toast.success("Order placed!");
+      }
+      setCart([]);
+      setCartOpen(false);
+      router.push("/dashboard");
+    } catch {
+      toast.error("Something went wrong. Please try again.");
     } finally {
-      setOrderLoading(false);
+      setOrdering(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 font-sans pb-20">
-      {/* Header */}
-      <div className="bg-white border-b sticky top-0 z-40 px-4 md:px-6 py-4">
-        <div className="max-w-7xl mx-auto flex justify-between items-center">
-          <div className="flex items-center gap-4">
-            <Link href="/" className="flex items-center gap-3">
-              <Image
-                src="/logo.png"
-                alt="Transly Logo"
-                width={120}
-                height={40}
-                className="h-10 w-auto object-contain"
-              />
-              <div className="sm:block border-l pl-3 border-slate-200">
-                <h1 className="text-lg font-black text-slate-900 tracking-tight leading-none">
-                  Food
-                </h1>
-                <p className="text-[9px] text-slate-400 font-bold uppercase tracking-widest leading-none mt-1">
-                  Premium Delivery in Jos
-                </p>
-              </div>
-            </Link>
-          </div>
+    <div className="min-h-screen bg-slate-50 pb-28">
+      <Navbar />
 
-          <div className="flex items-center gap-2 md:gap-4">
-            <div className="relative">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="relative text-slate-600 hover:bg-slate-50 rounded-lg"
-                onClick={() => setShowNotifications(!showNotifications)}
-              >
-                <Bell className="h-5 w-5" />
-                {unreadCount > 0 && (
-                  <span className="absolute top-1 right-1 flex h-3 w-3 items-center justify-center rounded-full bg-red-500 text-[8px] text-white font-bold">
-                    {unreadCount}
-                  </span>
-                )}
-              </Button>
-
-              {showNotifications && (
-                <div className="absolute -left-36 mt-2 w-72 md:w-80 bg-white border border-slate-200 shadow-xl rounded-lg overflow-hidden z-[100]">
-                  <div className="p-3 border-b border-slate-100 flex justify-between items-center bg-slate-50">
-                    <h3 className="font-semibold text-slate-800 text-sm">
-                      Notifications
-                    </h3>
-                    {unreadCount > 0 && (
-                      <button
-                        onClick={markAllAsRead}
-                        className="text-xs text-orange-600 hover:underline flex items-center"
-                      >
-                        <Check className="h-3 w-3 mr-1" /> Mark all read
-                      </button>
-                    )}
-                  </div>
-                  <div className="max-h-[300px] overflow-y-auto">
-                    {notifications.length === 0 ? (
-                      <div className="p-4 text-center text-sm text-slate-500">
-                        No notifications yet.
-                      </div>
-                    ) : (
-                      notifications.slice(0, 10).map((n: any) => (
-                        <div
-                          key={n.id}
-                          className={`p-3 border-b border-slate-50 text-sm ${n.read ? "opacity-60 bg-white" : "bg-orange-50/50"}`}
-                        >
-                          <p className="text-slate-800 font-medium">
-                            {n.message}
-                          </p>
-                          <span className="text-xs text-slate-500 mt-1 block">
-                            {new Date(n.createdAt).toLocaleTimeString()}
-                          </span>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
+      {/* Hero */}
+      <section className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:pt-8">
+        <div className="relative overflow-hidden rounded-3xl bg-slate-950">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="https://images.unsplash.com/photo-1504674900247-0877df9cc836?q=80&w=1600&auto=format&fit=crop"
+            alt=""
+            className="absolute inset-0 h-full w-full object-cover opacity-50"
+          />
+          <div className="absolute inset-0 bg-gradient-to-r from-slate-950 via-slate-950/80 to-transparent" />
+          <div className="relative max-w-xl px-6 py-12 sm:px-10 sm:py-16">
+            <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-orange-300 ring-1 ring-white/15 backdrop-blur">
+              <Utensils className="h-3.5 w-3.5" /> Transly Kitchen
+            </span>
+            <h1 className="mt-5 text-4xl font-bold tracking-tight text-white sm:text-5xl">Hungry? We&apos;ll bring it hot.</h1>
+            <p className="mt-3 text-slate-300">Freshly prepared meals delivered to your door anywhere in Jos.</p>
+            <div className="mt-6 flex flex-wrap gap-4 text-sm text-slate-300">
+              <span className="flex items-center gap-1.5"><Clock className="h-4 w-4 text-orange-400" /> Fast delivery</span>
+              <span className="flex items-center gap-1.5"><Lock className="h-4 w-4 text-orange-400" /> Secure checkout</span>
             </div>
-
-            <Button
-              onClick={() => setIsCartOpen(true)}
-              variant="ghost"
-              size="icon"
-              className="relative text-slate-600 hover:bg-slate-50 rounded-lg group"
-            >
-              <ShoppingCart className="h-5 w-5 group-hover:scale-110 transition-transform" />
-              {cart.length > 0 && (
-                <span className="absolute -top-1 -right-1 bg-orange-600 text-white text-[9px] h-5 w-5 flex items-center justify-center rounded-full border-2 border-white font-black animate-in zoom-in duration-300 shadow-sm">
-                  {cart.reduce((s, i) => s + i.quantity, 0)}
-                </span>
-              )}
-            </Button>
-
-            <Link
-              href="/profile"
-              className="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-slate-50 hover:bg-slate-100 rounded-lg transition-colors border border-slate-100"
-            >
-              <div className="h-6 w-6 rounded-md bg-slate-200 overflow-hidden">
-                <User className="h-full w-full p-1 text-slate-500" />
-              </div>
-              <span className="text-xs font-bold text-slate-700">
-                {user?.name?.split(" ")[0] || "Profile"}
-              </span>
-            </Link>
-
-            <Button
-              variant="ghost"
-              size="icon"
-              className="lg:hidden text-slate-600"
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            >
-              {mobileMenuOpen ? (
-                <X className="h-6 w-6" />
-              ) : (
-                <Menu className="h-6 w-6" />
-              )}
-            </Button>
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* Main Content */}
-      <main className="max-w-7xl mx-auto p-4 md:p-10 space-y-12">
-        <div className="relative rounded-2xl overflow-hidden bg-slate-900 h-[300px] flex items-center px-12 group shadow-2xl">
-          <div className="absolute inset-0 bg-gradient-to-r from-slate-950 via-slate-900/40 to-transparent z-10" />
-          <div className="z-20 max-w-xl space-y-4 animate-in slide-in-from-left-8 duration-700">
-            <span className="px-4 py-1.5 bg-orange-600 text-white text-[10px] font-black uppercase tracking-[0.3em] rounded-md">
-              Fastest Delivery in Jos
-            </span>
-            <h2 className="text-5xl font-black text-white leading-[1.1]">
-              Craving Something <br /> Delicious?
-            </h2>
-            <p className="text-slate-300 font-medium">
-              Order premium meals from Transly Kitchen and get them delivered to
-              your Jos doorstep in minutes.
-            </p>
+      {/* Menu */}
+      <main className="mx-auto max-w-7xl px-4 pt-10 sm:px-6">
+        <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h2 className="text-2xl font-bold tracking-tight text-slate-900">Today&apos;s menu</h2>
+            <p className="mt-1 text-sm text-slate-500">{loading ? "Loading…" : `${foods.length} dishes available`}</p>
           </div>
-          <div className="absolute right-0 top-0 h-full w-full opacity-70 group-hover:opacity-60 transition-opacity">
-            <img
-              src="https://images.unsplash.com/photo-1504674900247-0877df9cc836?q=80&w=2070&auto=format&fit=crop"
-              className="w-full h-full object-cover"
-              alt="Hero"
-            />
+          <div className="relative sm:w-72">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search dishes" className="field pl-9" />
           </div>
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-8">
-            {[1, 2, 3, 4].map((n) => (
-              <div
-                key={n}
-                className="h-80 bg-white rounded-2xl animate-pulse shadow-sm border border-slate-100"
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-8 animate-in fade-in slide-in-from-bottom-4 duration-500 delay-150">
-            {foods.map((food) => (
-              <div
-                key={food.id}
-                className="group bg-white rounded-2xl overflow-hidden border border-slate-100 shadow-sm hover:shadow-2xl transition-all duration-300 flex flex-col h-full"
-              >
-                <div className="aspect-[4/3] w-full overflow-hidden relative">
-                  <img
-                    src={
-                      food.imageUrl ||
-                      "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?q=80&w=2080&auto=format&fit=crop"
-                    }
-                    alt={food.name}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
-                  />
-                  <div className="absolute top-4 right-4 bg-white/95 backdrop-blur-md px-4 py-2 rounded-lg shadow-xl border border-slate-100">
-                    <span className="text-orange-600 font-black text-lg">
-                      ₦{food.price.toLocaleString()}
-                    </span>
-                  </div>
-                </div>
-                <div className="p-6 flex flex-col flex-1">
-                  <h3 className="text-xl font-bold text-slate-800 mb-2 truncate group-hover:text-orange-600 transition-colors">
-                    {food.name}
-                  </h3>
-                  <p className="text-slate-500 text-xs line-clamp-2 mb-6 font-medium leading-relaxed">
-                    {food.description}
-                  </p>
-                  <Button
-                    onClick={() => addToCart(food)}
-                    className="mt-auto w-full bg-orange-500 hover:bg-orange-600 text-slate-800 hover:text-white rounded-lg py-6 font-bold flex gap-2 transition-all border border-slate-100 hover:border-orange-500"
-                  >
-                    <Plus className="h-4 w-4" /> Add to Cart
-                  </Button>
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div key={i} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                <Skeleton className="aspect-[4/3] rounded-none" />
+                <div className="space-y-2 p-5">
+                  <Skeleton className="h-5 w-2/3" />
+                  <Skeleton className="h-3 w-full" />
+                  <Skeleton className="mt-4 h-10 w-full" />
                 </div>
               </div>
             ))}
+          </div>
+        ) : visibleFoods.length === 0 ? (
+          <EmptyState
+            icon={Utensils}
+            title={foods.length === 0 ? "The kitchen is closed right now" : "No dishes match your search"}
+            description={foods.length === 0 ? "Check back soon — new dishes are added regularly." : "Try another name or ingredient."}
+          />
+        ) : (
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {visibleFoods.map((food, idx) => {
+              const qty = qtyInCart(food.id);
+              const available = food.isAvailable !== false;
+              return (
+                <article
+                  key={food.id}
+                  className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[var(--shadow-soft)] card-hover animate-fade-up"
+                  style={{ animationDelay: `${Math.min(idx, 8) * 40}ms` }}
+                >
+                  <div className="relative aspect-[4/3] shrink-0 overflow-hidden bg-slate-100">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={food.imageUrl || FALLBACK_IMAGE}
+                      alt={food.name}
+                      loading="lazy"
+                      className={cn("absolute inset-0 h-full w-full object-cover transition-transform duration-700 group-hover:scale-105", !available && "grayscale")}
+                    />
+                    {!available && (
+                      <span className="absolute left-3 top-3 rounded-full bg-slate-900/80 px-2.5 py-1 text-xs font-semibold text-white">Sold out</span>
+                    )}
+                  </div>
+                  <div className="flex flex-1 flex-col p-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <h3 className="font-semibold leading-snug text-slate-900">{food.name}</h3>
+                      <span className="shrink-0 font-semibold text-orange-600">{formatNaira(food.price)}</span>
+                    </div>
+                    <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-slate-500">{food.description}</p>
+                    <div className="mt-auto pt-5">
+                      {qty > 0 ? (
+                        <div className="flex items-center justify-between rounded-xl bg-orange-50 p-1 ring-1 ring-orange-100">
+                          <button onClick={() => updateQuantity(food.id, -1)} aria-label={`Remove one ${food.name}`} className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-orange-700 shadow-sm hover:bg-orange-100">
+                            <Minus className="h-4 w-4" />
+                          </button>
+                          <span className="text-sm font-semibold text-orange-800">{qty} in cart</span>
+                          <button onClick={() => updateQuantity(food.id, 1)} aria-label={`Add one ${food.name}`} className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-orange-700 shadow-sm hover:bg-orange-100">
+                            <Plus className="h-4 w-4" />
+                          </button>
+                        </div>
+                      ) : (
+                        <Button variant={available ? "subtle" : "outline"} className="w-full" disabled={!available} onClick={() => addToCart(food)}>
+                          {available ? <><Plus className="h-4 w-4" /> Add to cart</> : "Unavailable"}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
       </main>
 
-      {/* Cart Sidebar */}
-      {isCartOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end">
-          <div
-            className="absolute inset-0 bg-slate-950/40 backdrop-blur-sm animate-in fade-in duration-300"
-            onClick={() => setIsCartOpen(false)}
-          />
-          <div className="relative w-full max-w-md bg-white h-full shadow-2xl flex flex-col animate-in slide-in-from-right duration-500">
-            <div className="p-8 border-b bg-slate-50/50 flex justify-between items-center">
+      {/* Floating cart bar */}
+      {itemCount > 0 && !cartOpen && (
+        <div className="fixed inset-x-0 bottom-5 z-40 flex justify-center pl-4 pr-20 animate-fade-up sm:px-4">
+          <button
+            onClick={() => setCartOpen(true)}
+            className="flex w-full max-w-md items-center gap-3 rounded-2xl bg-slate-900 py-3 pl-3 pr-5 text-white shadow-[0_20px_40px_-12px_rgb(15_23_42/0.5)] transition-transform hover:-translate-y-0.5"
+          >
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-600 text-sm font-bold">{itemCount}</span>
+            <span className="flex-1 text-left text-sm font-semibold">View cart</span>
+            <span className="text-sm font-semibold">{formatNaira(subtotal)}</span>
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Cart drawer */}
+      {cartOpen && (
+        <div className="fixed inset-0 z-[60] flex justify-end" role="dialog" aria-modal="true" aria-label="Your cart">
+          <div className="absolute inset-0 bg-slate-950/40 backdrop-blur-[2px] animate-fade-in" onClick={() => setCartOpen(false)} />
+          <div className="relative flex h-full w-full max-w-md flex-col bg-white shadow-2xl animate-[fade-in_0.2s_ease-out]">
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5">
               <div>
-                <h2 className="text-2xl font-black text-slate-900">
-                  Your Basket
-                </h2>
-                <p className="text-slate-400 text-[10px] font-bold uppercase tracking-widest mt-1">
-                  Transly Food Delivery Jos
-                </p>
+                <h2 className="text-lg font-semibold text-slate-900">Your order</h2>
+                <p className="text-xs text-slate-500">{itemCount} item{itemCount === 1 ? "" : "s"}</p>
               </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setIsCartOpen(false)}
-                className="rounded-lg hover:bg-white shadow-sm"
-              >
-                <X className="h-6 w-6 text-slate-400" />
+              <Button variant="ghost" size="icon" onClick={() => setCartOpen(false)} aria-label="Close cart">
+                <X className="h-5 w-5" />
               </Button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-8 space-y-8 scrollbar-hide">
+            <div className="flex-1 overflow-y-auto px-6 py-5">
               {cart.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-center opacity-40">
-                  <ShoppingCart className="h-16 w-16 mb-4" />
-                  <p className="font-bold text-lg">Basket is empty</p>
-                </div>
+                <EmptyState icon={ShoppingBag} title="Your cart is empty" description="Add a dish from the menu to get started." className="border-0" />
               ) : (
-                <>
-                  <div className="space-y-6">
+                <div className="space-y-8">
+                  <ul className="space-y-4">
                     {cart.map((item) => (
-                      <div
-                        key={item.id}
-                        className="flex gap-4 items-center animate-in slide-in-from-right-4 duration-300"
-                      >
-                        <div className="h-16 w-16 rounded-xl bg-slate-100 overflow-hidden shrink-0 border border-slate-200">
-                          <img
-                            src={item.imageUrl}
-                            className="w-full h-full object-cover"
-                          />
+                      <li key={item.id} className="flex items-center gap-3">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={item.imageUrl || FALLBACK_IMAGE} alt="" className="h-14 w-14 shrink-0 rounded-xl object-cover" />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold text-slate-900">{item.name}</p>
+                          <p className="text-xs text-slate-500">{formatNaira(Number(item.price) * item.quantity)}</p>
                         </div>
-                        <div className="flex-1">
-                          <h4 className="font-bold text-slate-800 text-sm">
-                            {item.name}
-                          </h4>
-                          <p className="text-orange-600 font-extrabold text-xs">
-                            ₦{item.price.toLocaleString()}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-3 bg-slate-50 px-3 py-2 rounded-xl border">
-                          <button
-                            onClick={() => updateQuantity(item.id, -1)}
-                            className="text-slate-400 hover:text-orange-600 transition-colors"
-                          >
-                            <Minus className="h-3 w-3" />
+                        <div className="flex items-center gap-1 rounded-xl border border-slate-200 p-1">
+                          <button onClick={() => updateQuantity(item.id, -1)} aria-label="Decrease" className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100">
+                            <Minus className="h-3.5 w-3.5" />
                           </button>
-                          <span className="font-black text-sm text-slate-800 min-w-[20px] text-center">
-                            {item.quantity}
-                          </span>
-                          <button
-                            onClick={() => updateQuantity(item.id, 1)}
-                            className="text-slate-400 hover:text-orange-600 transition-colors"
-                          >
-                            <Plus className="h-3 w-3" />
+                          <span className="w-6 text-center text-sm font-semibold tabular-nums">{item.quantity}</span>
+                          <button onClick={() => updateQuantity(item.id, 1)} aria-label="Increase" className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100">
+                            <Plus className="h-3.5 w-3.5" />
                           </button>
                         </div>
-                      </div>
+                      </li>
                     ))}
-                  </div>
+                  </ul>
 
-                  <div className="space-y-6 pt-6 border-t">
-                    <h3 className="font-black text-slate-900 text-sm uppercase tracking-widest border-l-4 border-orange-600 pl-4">
-                      Delivery Setup
-                    </h3>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <button
-                        onClick={() => setDeliveryType("self")}
-                        className={`flex flex-col items-center gap-2 p-4 rounded-xl border-2 transition-all ${deliveryType === "self" ? "border-orange-500 bg-orange-50/50" : "border-slate-100 bg-slate-50 grayscale opacity-60"}`}
-                      >
-                        <User
-                          className={`h-5 w-5 ${deliveryType === "self" ? "text-orange-600" : "text-slate-400"}`}
-                        />
-                        <span
-                          className={`text-[10px] font-black uppercase tracking-tight ${deliveryType === "self" ? "text-orange-700" : "text-slate-500"}`}
+                  <div className="space-y-4">
+                    <h3 className="text-sm font-semibold text-slate-900">Delivery</h3>
+                    <div className="grid grid-cols-2 gap-2">
+                      {([
+                        { key: "self", label: "For me", icon: User },
+                        { key: "third_party", label: "For someone else", icon: Truck },
+                      ] as const).map(({ key, label, icon: Icon }) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setDeliveryType(key)}
+                          className={cn(
+                            "flex items-center gap-2 rounded-xl border px-3 py-3 text-sm font-medium transition-all",
+                            deliveryType === key ? "border-orange-500 bg-orange-50 text-orange-800 ring-4 ring-orange-500/10" : "border-slate-200 text-slate-600 hover:border-slate-300",
+                          )}
                         >
-                          For Myself
-                        </span>
-                      </button>
-                      <button
-                        onClick={() => setDeliveryType("third_party")}
-                        className={`flex flex-col items-center gap-2 p-4 rounded-xl border-2 transition-all ${deliveryType === "third_party" ? "border-orange-500 bg-orange-50/50" : "border-slate-100 bg-slate-50 grayscale opacity-60"}`}
-                      >
-                        <Truck
-                          className={`h-5 w-5 ${deliveryType === "third_party" ? "text-orange-600" : "text-slate-400"}`}
-                        />
-                        <span
-                          className={`text-[10px] font-black uppercase tracking-tight ${deliveryType === "third_party" ? "text-orange-700" : "text-slate-500"}`}
-                        >
-                          Third Party
-                        </span>
-                      </button>
+                          <Icon className={cn("h-4 w-4", deliveryType === key ? "text-orange-600" : "text-slate-400")} />
+                          {label}
+                        </button>
+                      ))}
                     </div>
 
-                    <div className="space-y-4">
-                      {deliveryType === "third_party" && (
-                        <>
-                          <div className="animate-in slide-in-from-top-4 duration-300">
-                            <label className="block text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1.5 ml-2">
-                              Receiver Name
-                            </label>
+                    {deliveryType === "third_party" && (
+                      <div className="grid grid-cols-2 gap-3 animate-fade-up">
+                        <div>
+                          <Label htmlFor="rname">Receiver name</Label>
+                          <Input id="rname" value={receiverName} onChange={(e) => setReceiverName(e.target.value)} placeholder="Full name" />
+                        </div>
+                        <div>
+                          <Label htmlFor="rphone">Receiver phone</Label>
+                          <Input id="rphone" type="tel" value={receiverPhone} onChange={(e) => setReceiverPhone(e.target.value)} placeholder="080…" />
+                        </div>
+                      </div>
+                    )}
+
+                    <div>
+                      <Label htmlFor="address">Delivery address</Label>
+                      <div className="relative">
+                        <MapPin className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                        {isLoaded ? (
+                          <Autocomplete
+                            onLoad={(ac) => (autocompleteRef.current = ac)}
+                            onPlaceChanged={() => {
+                              const place = autocompleteRef.current?.getPlace();
+                              if (place?.formatted_address) {
+                                setAddress(place.formatted_address);
+                                computeDistance(place.formatted_address);
+                              }
+                            }}
+                            options={{ componentRestrictions: { country: "ng" } }}
+                          >
                             <input
-                              value={receiverName}
-                              onChange={(e) => setReceiverName(e.target.value)}
-                              className="w-full bg-slate-50 border-0 rounded-xl p-4 text-sm font-medium focus:ring-0 focus:outline-none transition-all"
-                              placeholder="Who is receiving?"
-                            />
-                          </div>
-                          <div className="animate-in slide-in-from-top-4 duration-300">
-                            <label className="block text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1.5 ml-2">
-                              Receiver Phone
-                            </label>
-                            <input
-                              value={receiverPhone}
-                              onChange={(e) => setReceiverPhone(e.target.value)}
-                              className="w-full bg-slate-50 border-0 rounded-xl p-4 text-sm font-medium focus:ring-0 focus:outline-none transition-all"
-                              placeholder="Contact number"
-                            />
-                          </div>
-                        </>
-                      )}
-                      <div>
-                        <label className="block text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1.5 ml-2">
-                          Delivery Address in Jos
-                        </label>
-                        <div className="relative group">
-                          <MapPin className="absolute left-4 top-5 h-4 w-4 text-slate-400 group-focus-within:text-orange-600 transition-colors z-10" />
-                          {isLoaded ? (
-                            <Autocomplete
-                              onLoad={(autocomplete) => {
-                                autocompleteRef.current = autocomplete;
-                              }}
-                              onPlaceChanged={() => {
-                                if (autocompleteRef.current) {
-                                  const place =
-                                    autocompleteRef.current.getPlace();
-                                  if (place.formatted_address) {
-                                    setAddress(place.formatted_address);
-                                    getCoordinatesAndCalculateDistance(place.formatted_address);
-                                  }
-                                }
-                              }}
-                            >
-                              <input
-                                value={address}
-                                onChange={(e) => setAddress(e.target.value)}
-                                onBlur={() => getCoordinatesAndCalculateDistance(address)}
-                                className="w-full bg-slate-50 border-0 rounded-xl pl-10 pr-4 py-4 text-sm font-medium focus:ring-0 focus:outline-none transition-all"
-                                placeholder="Enter Jos drop-off location"
-                              />
-                            </Autocomplete>
-                          ) : (
-                            <input
+                              id="address"
                               value={address}
                               onChange={(e) => setAddress(e.target.value)}
-                              onBlur={() => getCoordinatesAndCalculateDistance(address)}
-                              className="w-full bg-slate-50 border-0 rounded-xl pl-10 pr-4 py-4 text-sm font-medium focus:ring-0 focus:outline-none transition-all"
-                              placeholder="Loading maps..."
+                              onBlur={() => computeDistance(address)}
+                              className="field pl-9"
+                              placeholder="Where should we deliver in Jos?"
                             />
-                          )}
-                        </div>
+                          </Autocomplete>
+                        ) : (
+                          <input id="address" value={address} onChange={(e) => setAddress(e.target.value)} className="field pl-9" placeholder="Where should we deliver in Jos?" />
+                        )}
                       </div>
                     </div>
                   </div>
-                </>
+                </div>
               )}
             </div>
 
             {cart.length > 0 && (
-              <div className="p-8 border-t bg-slate-50 shadow-inner space-y-4">
-                <div className="space-y-2">
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-slate-500 font-bold">
-                      Items Total
-                    </span>
-                    <span className="text-slate-900 font-bold">
-                      ₦{total.toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-slate-500 font-bold">
-                      Delivery Fee (Jos)
-                    </span>
-                    <span className="text-orange-600 font-bold">
-                      ₦{deliveryFee.toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center pt-4 border-t border-slate-200">
-                    <span className="text-slate-900 font-extrabold">
-                      Total Amount
-                    </span>
-                    <span className="text-2xl font-black text-slate-900">
-                      ₦{(total + deliveryFee).toLocaleString()}
-                    </span>
-                  </div>
+              <div className="space-y-3 border-t border-slate-100 bg-slate-50/60 px-6 py-5 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Subtotal</span>
+                  <span className="font-medium text-slate-900">{formatNaira(subtotal)}</span>
                 </div>
-                <Button
-                  onClick={placeOrder}
-                  disabled={orderLoading}
-                  className="w-full bg-orange-600 hover:bg-orange-700 text-white py-8 rounded-xl text-lg font-black shadow-xl transition-all group"
-                >
-                  {orderLoading ? (
-                    <Loader2 className="h-6 w-6 animate-spin" />
-                  ) : (
-                    <>
-                      Place Delivery Order
-                      <ArrowRight className="h-5 w-5 ml-2 group-hover:translate-x-2 transition-transform" />
-                    </>
-                  )}
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Delivery {distance > 0 && `(${distance} km)`}</span>
+                  <span className="font-medium text-slate-900">{locating ? "Calculating…" : formatNaira(deliveryFee)}</span>
+                </div>
+                <div className="flex justify-between border-t border-slate-200 pt-3 text-base">
+                  <span className="font-semibold text-slate-900">Total</span>
+                  <span className="font-bold text-slate-900">{formatNaira(subtotal + deliveryFee)}</span>
+                </div>
+                <Button size="lg" className="mt-2 w-full" onClick={placeOrder} loading={ordering} disabled={locating}>
+                  {ordering ? "Placing order…" : <>Place order <ArrowRight className="h-4 w-4" /></>}
                 </Button>
-                <p className="text-center text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-4">
-                  Safe & Secure Payment via Paystack
+                <p className="flex items-center justify-center gap-1.5 text-xs text-slate-400">
+                  <Lock className="h-3 w-3" /> Secure payment via Paystack
                 </p>
               </div>
             )}
           </div>
-        </div>
-      )}
-      {/* Mobile Menu */}
-      {mobileMenuOpen && (
-        <div className="lg:hidden fixed inset-0 z-[100] animate-in fade-in duration-300">
-          <div
-            className="absolute inset-0 bg-slate-950/40 backdrop-blur-sm"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-          <nav className="absolute top-0 right-0 bottom-0 w-72 bg-white flex flex-col p-6 space-y-2 shadow-2xl animate-in slide-in-from-right duration-500">
-            <div className="flex justify-between items-center mb-8">
-              <span className="font-black text-xl text-slate-900">Menu</span>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setMobileMenuOpen(false)}
-              >
-                <X className="h-6 w-6 text-slate-400" />
-              </Button>
-            </div>
-
-            <Link
-              href={user?.role === "admin" ? "/admin" : "/dashboard"}
-              className="flex items-center px-4 py-3 text-sm font-semibold rounded-lg bg-slate-50 text-slate-700 hover:bg-orange-50 hover:text-orange-600 transition-all"
-            >
-              <LayoutDashboard className="h-5 w-5 mr-3 text-slate-400" />
-              Dashboard
-            </Link>
-
-            <Link
-              href="/profile"
-              className="flex items-center px-4 py-3 text-sm font-semibold rounded-lg bg-slate-50 text-slate-700 hover:bg-orange-50 hover:text-orange-600 transition-all"
-            >
-              <User className="h-5 w-5 mr-3 text-slate-400" />
-              Profile Settings
-            </Link>
-
-            {user?.role !== "admin" && user?.role !== "driver" && (
-              <Link
-                href="/request"
-                className="flex items-center px-4 py-3 text-sm font-semibold rounded-lg bg-slate-50 text-slate-700 hover:bg-orange-50 hover:text-orange-600 transition-all"
-              >
-                <Send className="h-5 w-5 mr-3 text-slate-400" />
-                Send Package
-              </Link>
-            )}
-
-            <Link
-              href="/tracking"
-              className="flex items-center px-4 py-3 text-sm font-semibold rounded-lg bg-slate-50 text-slate-700 hover:bg-orange-50 hover:text-orange-600 transition-all"
-            >
-              <PackageSearch className="h-5 w-5 mr-3 text-slate-400" />
-              Track Package
-            </Link>
-
-            <Link
-              href="/food"
-              className="flex items-center px-4 py-3 text-sm font-semibold rounded-lg bg-orange-600 text-white shadow-lg"
-            >
-              <Utensils className="h-5 w-5 mr-3" />
-              Order Food
-            </Link>
-          </nav>
         </div>
       )}
     </div>

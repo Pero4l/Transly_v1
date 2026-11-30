@@ -1,34 +1,34 @@
-import type { Metadata } from "next";
-import "./globals.css";
+import type { Metadata, Viewport } from "next";
+import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import Script from "next/script";
-
+import { Toaster } from "sonner";
+import "./globals.css";
 
 import { ChatWidget } from "@/components/chat/ChatWidget";
 import { SessionProvider } from "@/lib/sessionContext";
-import { Toaster } from "sonner";
 import { GoogleMapsProvider } from "@/components/providers/GoogleMapsProvider";
-
-export const metadata: Metadata = {
-  title: "Transly",
-  description: "A professional and user-friendly platform sending deliveries.",
-};
-
 import { GoogleAuthProvider } from "@/components/auth/GoogleAuthProvider";
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
+const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-jakarta", display: "swap" });
+
+export const metadata: Metadata = {
+  title: {
+    default: "Transly — Fast, reliable deliveries in Jos",
+    template: "%s · Transly",
+  },
+  description: "Send packages and order food across Jos with live tracking, verified riders and transparent pricing.",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#ea580c",
+};
+
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
-      </head>
-      <body className={`font-sans antialiased min-h-screen flex flex-col`}>
-        {/* Suppression of console logs in production */}
+    <html lang="en" className={`${inter.variable} ${jakarta.variable}`}>
+      <body className="flex min-h-screen flex-col font-sans antialiased">
+        {/* Silence noisy logs in production */}
         <Script
           id="suppress-logs"
           strategy="afterInteractive"
@@ -46,8 +46,13 @@ export default function RootLayout({
         <GoogleAuthProvider>
           <SessionProvider>
             <GoogleMapsProvider>
-              <Toaster richColors position="top-center" />
-              <main className="flex-1 flex flex-col">{children}</main>
+              <Toaster
+                position="top-center"
+                richColors
+                closeButton
+                toastOptions={{ className: "!rounded-xl !font-sans !shadow-lg" }}
+              />
+              <main className="flex flex-1 flex-col">{children}</main>
               <ChatWidget />
             </GoogleMapsProvider>
           </SessionProvider>

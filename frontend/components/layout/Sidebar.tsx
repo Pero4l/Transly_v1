@@ -2,124 +2,138 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { LayoutDashboard, PackageSearch, Users, Truck, Settings, MessageCircle, LogOut, Mail, Utensils } from "lucide-react";
+import Image from "next/image";
+import { usePathname } from "next/navigation";
+import { Bell, LayoutDashboard, LogOut, Mail, MessageCircle, PackageSearch, Settings, Truck, Users, Utensils } from "lucide-react";
 import { useSession } from "@/lib/sessionContext";
 import { apiFetch } from "@/lib/api";
 import { getSocket } from "@/lib/socket";
-import Image from "next/image";
+import { initials } from "@/lib/format";
+import { cn } from "@/lib/cn";
 
-export function Sidebar() {
-  const { user, token, logout } = useSession();
-  const router = useRouter();
-  const [unreadCount, setUnreadCount] = useState(0);
+export const ADMIN_NAV = [
+  {
+    section: "Operations",
+    items: [
+      { href: "/admin", label: "Overview", icon: LayoutDashboard },
+      { href: "/admin/shipments", label: "Shipments", icon: PackageSearch },
+      { href: "/admin/food", label: "Food menu", icon: Utensils },
+      { href: "/admin/chat", label: "Messages", icon: MessageCircle, badge: "messages" as const },
+    ],
+  },
+  {
+    section: "People",
+    items: [
+      { href: "/admin/customers", label: "Customers", icon: Users },
+      { href: "/admin/drivers", label: "Drivers", icon: Truck },
+    ],
+  },
+  {
+    section: "System",
+    items: [
+      { href: "/admin/broadcast", label: "Broadcast", icon: Mail },
+      { href: "/admin/notifications", label: "Notifications", icon: Bell },
+      { href: "/admin/settings", label: "Settings", icon: Settings },
+    ],
+  },
+];
+
+export function useUnreadMessages() {
+  const { user, token } = useSession();
+  const [count, setCount] = useState(0);
+  const pathname = usePathname();
 
   useEffect(() => {
-    if (user && token) {
-      fetchUnreadCount();
+    if (!user) return;
+    apiFetch("/chat/conversations", {}, token)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success) setCount(data.conversations.reduce((acc: number, c: { unreadCount?: number }) => acc + (c.unreadCount || 0), 0));
+      })
+      .catch(() => {});
 
-      const socket = getSocket();
-      socket.emit("join_personal_room", user.id);
+    const socket = getSocket();
+    socket.emit("join_personal_room", user.id);
+    const onMessage = () => setCount((n) => n + 1);
+    socket.on("new_message_notification", onMessage);
+    return () => {
+      socket.off("new_message_notification", onMessage);
+    };
+    // Refetch when navigating (e.g. after reading messages)
+  }, [user, token, pathname]);
 
-      const handleNewMessage = (data: any) => {
-        // Increment count if message is for us
-        setUnreadCount(prev => prev + 1);
-      };
+  return count;
+}
 
-      socket.on("new_message_notification", handleNewMessage);
-
-      // We also need to clear count when messages are read, 
-      // but simpler to just refetch or rely on socket events
-      // For now, let's keep it simple.
-
-      return () => {
-        socket.off("new_message_notification", handleNewMessage);
-      };
-    }
-  }, [user, token]);
-
-  const fetchUnreadCount = async () => {
-    try {
-      const res = await apiFetch("/chat/conversations", {}, token);
-      const data = await res.json();
-      if (data.success) {
-        const total = data.conversations.reduce((acc: number, c: any) => acc + (c.unreadCount || 0), 0);
-        setUnreadCount(total);
-      }
-    } catch (err) {
-      console.error(err);
-    }
-  };
+export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
+  const pathname = usePathname();
+  const unread = useUnreadMessages();
+  const isActive = (href: string) => (href === "/admin" ? pathname === "/admin" : pathname?.startsWith(href));
 
   return (
-    <aside className="w-64 border-r bg-white h-screen flex flex-col hidden lg:flex">
-      <div className="h-16 flex items-center px-6 border-b">
-        <Link href="/" className="flex items-center space-x-2">
-          <Image src="/logo.png" alt="Transly Logo" width={120} height={40} className="h-9 w-auto object-contain" />
-          <span className="text-xs font-black text-slate-400 uppercase tracking-tighter border-l pl-2">Admin</span>
-        </Link>
-
-      </div>
-      <div className="flex-1 overflow-y-auto py-4">
-        <nav className="space-y-1 px-3">
-          <button onClick={() => router.push("/admin")} className="w-full text-left flex items-center px-3 py-2 text-sm font-medium rounded-md bg-orange-600/10 text-orange-600">
-            <LayoutDashboard className="h-5 w-5 mr-3" />
-            Overview
-          </button>
-          <button onClick={() => router.push("/admin/shipments")} className="w-full text-left flex items-center px-3 py-2 text-sm font-medium rounded-md text-slate-700 hover:bg-slate-50 hover:text-slate-900">
-            <PackageSearch className="h-5 w-5 mr-3 text-slate-400" />
-            Shipments
-          </button>
-          <button onClick={() => router.push("/admin/customers")} className="w-full text-left flex items-center px-3 py-2 text-sm font-medium rounded-md text-slate-700 hover:bg-slate-50 hover:text-slate-900">
-            <Users className="h-5 w-5 mr-3 text-slate-400" />
-            Customers
-          </button>
-          <button onClick={() => router.push("/admin/chat")} className="w-full text-left flex items-center justify-between px-3 py-2 text-sm font-medium rounded-md text-slate-700 hover:bg-slate-50 hover:text-slate-900">
-            <div className="flex items-center">
-              <MessageCircle className="h-5 w-5 mr-3 text-slate-400" />
-              Messages
-            </div>
-            {unreadCount > 0 && (
-              <span className="bg-orange-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">
-                {unreadCount}
-              </span>
-            )}
-          </button>
-          <button onClick={() => router.push("/admin/broadcast")} className="w-full text-left flex items-center px-3 py-2 text-sm font-medium rounded-md text-slate-700 hover:bg-slate-50 hover:text-slate-900">
-            <Mail className="h-5 w-5 mr-3 text-slate-400" />
-            Broadcast
-          </button>
-          <button onClick={() => router.push("/admin/drivers")} className="w-full text-left flex items-center px-3 py-2 text-sm font-medium rounded-md text-slate-700 hover:bg-slate-50 hover:text-slate-900">
-            <Truck className="h-5 w-5 mr-3 text-slate-400" />
-            Drivers
-          </button>
-          <button onClick={() => router.push("/admin/settings")} className="w-full text-left flex items-center px-3 py-2 text-sm font-medium rounded-md text-slate-700 hover:bg-slate-50 hover:text-slate-900">
-            <Settings className="h-5 w-5 mr-3 text-slate-400" />
-            Settings
-          </button>
-          <button onClick={() => router.push("/admin/food")} className="w-full text-left flex items-center px-3 py-2 text-sm font-medium rounded-md text-slate-700 hover:bg-slate-50 hover:text-slate-900">
-            <Utensils className="h-5 w-5 mr-3 text-slate-400" />
-            Food Menu
-          </button>
-        </nav>
-      </div>
-      <div className="p-4 border-t space-y-4">
-        <div className="flex items-center space-x-3">
-          <div className="h-9 w-9 rounded-full bg-slate-200 flex items-center justify-center text-slate-600 font-bold text-sm">
-            {user?.name?.substring(0, 2).toUpperCase() || "AD"}
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium text-slate-900 truncate">{user?.name || "Admin User"}</p>
-            <p className="text-xs text-slate-500 truncate capitalize">{user?.role || "System Admin"}</p>
+    <nav className="space-y-6">
+      {ADMIN_NAV.map((group) => (
+        <div key={group.section}>
+          <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">{group.section}</p>
+          <div className="space-y-0.5">
+            {group.items.map(({ href, label, icon: Icon, ...rest }) => {
+              const active = isActive(href);
+              const badge = "badge" in rest && rest.badge === "messages" ? unread : 0;
+              return (
+                <Link
+                  key={href}
+                  href={href}
+                  onClick={onNavigate}
+                  className={cn(
+                    "group flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-colors",
+                    active ? "bg-orange-50 text-orange-700" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
+                  )}
+                >
+                  <Icon className={cn("h-[18px] w-[18px]", active ? "text-orange-600" : "text-slate-400 group-hover:text-slate-600")} />
+                  <span className="flex-1">{label}</span>
+                  {badge > 0 && <span className="rounded-full bg-orange-600 px-1.5 py-0.5 text-[10px] font-bold text-white">{badge}</span>}
+                </Link>
+              );
+            })}
           </div>
         </div>
-        <button
-          onClick={logout}
-          className="w-full flex items-center px-3 py-2 text-sm font-medium rounded-md text-red-600 hover:bg-red-50 transition-colors"
-        >
-          <LogOut className="h-5 w-5 mr-3" />
-          Logout
-        </button>
+      ))}
+    </nav>
+  );
+}
+
+export function SidebarUser() {
+  const { user, logout } = useSession();
+  return (
+    <div className="flex items-center gap-3 rounded-xl p-2">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-orange-500 to-orange-700 text-xs font-bold text-white">
+        {initials(user?.name)}
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-semibold text-slate-900">{user?.name || "Admin"}</p>
+        <p className="truncate text-xs text-slate-500">{user?.email}</p>
+      </div>
+      <button onClick={logout} aria-label="Sign out" title="Sign out" className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600">
+        <LogOut className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
+export function Sidebar() {
+  return (
+    <aside className="hidden h-screen w-64 shrink-0 flex-col border-r border-slate-200/80 bg-white lg:flex">
+      <div className="flex h-16 items-center gap-2 border-b border-slate-100 px-5">
+        <Link href="/admin" className="flex items-center gap-2.5">
+          <Image src="/logo.png" alt="Transly" width={110} height={36} className="h-10 w-auto object-contain" />
+          <span className="rounded-md bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">Admin</span>
+        </Link>
+      </div>
+      <div className="flex-1 overflow-y-auto px-3 py-5">
+        <SidebarNav />
+      </div>
+      <div className="border-t border-slate-100 p-3">
+        <SidebarUser />
       </div>
     </aside>
   );

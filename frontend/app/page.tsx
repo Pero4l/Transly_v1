@@ -1,330 +1,388 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import Image from "next/image";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  ArrowRight,
+  Bike,
+  CheckCircle2,
+  Clock,
+  Headphones,
+  MapPin,
+  Package,
+  Receipt,
+  Search,
+  ShieldCheck,
+  Star,
+  Truck,
+  Utensils,
+  Zap,
+} from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Button } from "@/components/ui/Button";
-import Link from "next/link";
-import { useState, useEffect } from "react";
-import {useRouter} from "next/navigation";
-import { ArrowRight, PackageSearch, ShieldCheck, Zap, Utensils, Globe, Clock, Box, CheckCircle2, Star, Truck, Smartphone, MapPin, Search } from "lucide-react";
-import Image from "next/image";
 import { apiFetch } from "@/lib/api";
 
+const compact = (n: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n);
+
+const services = [
+  {
+    icon: Package,
+    title: "Package delivery",
+    text: "Documents, parcels and everyday items — picked up from any address in Jos and delivered same-day.",
+    href: "/request",
+    cta: "Send a package",
+  },
+  {
+    icon: Bike,
+    title: "Last-mile dispatch",
+    text: "Hyper-local delivery from Terminus to every corner of Jos, typically in under 45 minutes.",
+    href: "/request",
+    cta: "Book a rider",
+  },
+  {
+    icon: Utensils,
+    title: "Transly Food",
+    text: "Fresh meals from our kitchen to your doorstep — hot, fast, and paid for securely online.",
+    href: "/food",
+    cta: "Browse the menu",
+    featured: true,
+  },
+];
+
+const steps = [
+  { icon: MapPin, title: "Set pickup & drop-off", text: "Pin both locations on the map and see your price instantly." },
+  { icon: Bike, title: "We match a rider", text: "The nearest verified rider is assigned to your delivery." },
+  { icon: CheckCircle2, title: "Track to the door", text: "Follow the package live until it's safely delivered." },
+];
+
+const benefits = [
+  { icon: MapPin, title: "Local experts", text: "Our riders know every street in Jos, so there are no wasted detours." },
+  { icon: ShieldCheck, title: "Verified riders", text: "Every rider is background-checked and every delivery is tracked." },
+  { icon: Receipt, title: "Transparent pricing", text: "No hidden fees. See your exact price before you book." },
+  { icon: Headphones, title: "Real support", text: "A local team on live chat whenever you need help." },
+];
+
 export default function Home() {
+  const router = useRouter();
+  const [counts, setCounts] = useState<{ users: number; shipments: number } | null>(null);
+  const [trackingNumber, setTrackingNumber] = useState("");
 
-   const navigate = useRouter();
+  useEffect(() => {
+    apiFetch("/counts")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success) setCounts({ users: Number(data.allUsers) || 0, shipments: Number(data.allShipment) || 0 });
+      })
+      .catch(() => {});
+  }, []);
 
-   const [count, setCount] = useState({
-    ALL_USERS: "1k",
-    ALL_SHIPMENT: "500"
-   });
-
-
-  const fetchCount = async () => {
-    try {
-        const res = await apiFetch("/counts");
-        const data = await res.json();
-        if (data.success) {
-            setCount({
-                ALL_USERS: data.allUsers || 0,
-                ALL_SHIPMENT: data.allShipment || 0
-            });
-        }
-    } catch (err) {
-        console.error("Failed to fetch counts", err);
-    }
+  const onTrack = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = trackingNumber.trim();
+    router.push(q ? `/tracking?number=${encodeURIComponent(q)}` : "/tracking");
   };
 
-   useEffect(() => {
-      (async () => {
-         await fetchCount();
-      })();
-   }, []);
-
-
   return (
-    <div className="min-h-screen bg-white font-sans selection:bg-orange-100 selection:text-orange-900">
-      <Navbar />      
-      {/* Hero Section */}
-      <section className="relative pt-20 pb-24 lg:pt-32 lg:pb-40 bg-slate-50 border-b border-slate-100 overflow-hidden">
-        <div className="container mx-auto px-6">
-          <div className="flex flex-col lg:flex-row items-center gap-16">
-            <div className="lg:w-3/5 space-y-10 z-10">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-white border border-slate-200 text-slate-600 text-[10px] font-black uppercase tracking-[0.2em]">
-                <span className="flex h-1.5 w-1.5 rounded-full bg-orange-600"></span>
-                Directly from PickUp to your door
-              </div>
-              
-              <h1 className="text-6xl lg:text-8xl font-black text-slate-900 tracking-tight leading-[0.95]">
-                Logistics that<br/>
-                <span className="text-orange-600">Moves Jos.</span>
-              </h1>
-              
-              <p className="max-w-xl text-lg lg:text-xl text-slate-500 font-medium leading-relaxed">
-                The most reliable delivery network in Plateau State. From Any PickUp Location to Delivery Location Within Jos, we handle your packages and food with professional care.
-              </p>
-              
-              <div className="flex flex-col sm:flex-row items-center gap-4">
-                
-                  <Button onClick={() => navigate.push("/request")} size="lg" className="w-full sm:w-64 h-14 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-bold shadow-lg shadow-slate-200 group">
-                    Send a Package
-                    <ArrowRight className="ml-2 w-4 h-4 group-hover:translate-x-1 transition-transform" />
-                  </Button>
-              
-                <Button onClick={() => navigate.push("/tracking")} variant="outline" size="lg" className="w-full sm:w-auto sm:w-48 h-14 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 font-bold">
-                  Track Now
-                </Button>
-              </div>
+    <div className="min-h-screen bg-white">
+      <Navbar />
 
-              <div className="flex items-center gap-8 pt-4">
-                <div className="flex -space-x-3">
-                  {[
-                    "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?q=80&w=150&auto=format&fit=crop",
-                    "https://images.unsplash.com/photo-1494790108377-be9c29b29330?q=80&w=150&auto=format&fit=crop",
-                    "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?q=80&w=150&auto=format&fit=crop",
-                    "https://images.unsplash.com/photo-1438761681033-6461ffad8d80?q=80&w=150&auto=format&fit=crop"
-                  ].map((url, i) => (
-                    <div key={i} className="w-12 h-12 rounded-lg border-2 border-white bg-slate-100 flex items-center justify-center overflow-hidden shadow-sm">
-                       <Image src={url} alt="User" width={48} height={48} className="object-cover h-full w-full" />
-                    </div>
+      {/* ───────── Hero ───────── */}
+      <section className="relative overflow-hidden">
+        <div className="pointer-events-none absolute inset-0 bg-grid [mask-image:radial-gradient(ellipse_80%_60%_at_50%_0%,black,transparent)]" />
+        <div className="pointer-events-none absolute -top-32 right-[-10%] h-[520px] w-[520px] rounded-full bg-orange-400/20 blur-[120px]" />
+
+        <div className="relative mx-auto grid max-w-7xl items-center gap-14 px-4 pb-20 pt-12 sm:px-6 lg:grid-cols-[1.15fr_1fr] lg:pb-28 lg:pt-20">
+          <div className="animate-fade-up">
+            <span className="inline-flex items-center gap-2 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-semibold text-orange-700">
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-orange-500 opacity-60" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-orange-500" />
+              </span>
+              Riders online across Jos now
+            </span>
+
+            <h1 className="mt-6 text-5xl font-extrabold leading-[1.02] tracking-tight text-slate-900 text-balance sm:text-6xl lg:text-7xl">
+              Deliveries that <span className="bg-gradient-to-r from-orange-500 to-orange-700 bg-clip-text text-transparent">move Jos.</span>
+            </h1>
+
+            <p className="mt-6 max-w-xl text-lg leading-relaxed text-slate-600">
+              The most reliable delivery network in Plateau State. From any pickup to any drop-off in Jos, we handle
+              your packages and food with professional care — and you can watch every step.
+            </p>
+
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+              <Button size="lg" onClick={() => router.push("/request")} className="group h-13 px-7">
+                Send a package
+                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+              </Button>
+              <Button size="lg" variant="outline" onClick={() => router.push("/food")} className="h-13 px-7">
+                <Utensils className="h-4 w-4" /> Order food
+              </Button>
+            </div>
+
+            {/* Quick track */}
+            <form onSubmit={onTrack} className="mt-8 flex max-w-md items-center gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-[var(--shadow-card)]">
+              <Search className="ml-2.5 h-4 w-4 shrink-0 text-slate-400" />
+              <input
+                value={trackingNumber}
+                onChange={(e) => setTrackingNumber(e.target.value)}
+                placeholder="Have a tracking number?"
+                aria-label="Tracking number"
+                className="h-10 min-w-0 flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400"
+              />
+              <Button type="submit" variant="secondary" size="sm" className="h-10 px-4">
+                Track
+              </Button>
+            </form>
+
+            <div className="mt-10 flex items-center gap-4">
+              <div className="flex -space-x-2.5">
+                {[
+                  "photo-1507003211169-0a1dd7228f2d",
+                  "photo-1494790108377-be9c29b29330",
+                  "photo-1500648767791-00dcc994a43e",
+                  "photo-1438761681033-6461ffad8d80",
+                ].map((id) => (
+                  <Image
+                    key={id}
+                    src={`https://images.unsplash.com/${id}?q=80&w=96&auto=format&fit=crop`}
+                    alt=""
+                    width={40}
+                    height={40}
+                    className="h-10 w-10 rounded-full object-cover ring-2 ring-white"
+                  />
+                ))}
+              </div>
+              <div>
+                <div className="flex gap-0.5 text-amber-400">
+                  {Array.from({ length: 5 }).map((_, i) => (
+                    <Star key={i} className="h-3.5 w-3.5 fill-current" />
                   ))}
                 </div>
-                <div>
-                   <div className="flex items-center gap-1 text-orange-500">
-                      <Star className="w-3 h-3 fill-current" />
-                      <Star className="w-3 h-3 fill-current" />
-                      <Star className="w-3 h-3 fill-current" />
-                      <Star className="w-3 h-3 fill-current" />
-                      <Star className="w-3 h-3 fill-current" />
-                   </div>
-                   <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mt-1">{`${count.ALL_USERS.toLocaleString()}+ Verified Jos Users`}</p>
+                <p className="mt-0.5 text-sm text-slate-600">
+                  {counts && counts.users > 0 ? (
+                    <>
+                      Trusted by <span className="font-semibold text-slate-900">{compact(counts.users)}+</span> people in Jos
+                    </>
+                  ) : (
+                    "Trusted by people across Jos"
+                  )}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Visual */}
+          <div className="relative mx-auto w-full max-w-md lg:max-w-none animate-fade-up [animation-delay:120ms]">
+            <div className="relative overflow-hidden rounded-[28px] bg-slate-100 shadow-[0_30px_80px_-20px_rgb(15_23_42/0.35)] ring-1 ring-slate-900/5">
+              <Image
+                src="/hero-biker.png"
+                alt="Transly rider delivering in Jos"
+                width={1200}
+                height={1500}
+                priority
+                className="aspect-[4/5] w-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/50 via-transparent to-transparent" />
+
+              <div className="absolute left-4 right-4 top-4 flex items-center gap-3 rounded-2xl bg-white/95 p-3.5 shadow-lg backdrop-blur">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-600 text-white">
+                  <Truck className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Live delivery</p>
+                  <p className="truncate text-sm font-semibold text-slate-900">Terminus → Rayfield</p>
+                </div>
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">On the way</span>
+              </div>
+
+              <div className="absolute bottom-4 left-4 right-4 rounded-2xl bg-white/95 p-4 shadow-lg backdrop-blur">
+                <div className="mb-2 flex items-center justify-between text-xs font-medium text-slate-500">
+                  <span>Picked up</span>
+                  <span className="font-semibold text-slate-900">ETA 12 min</span>
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
+                  <div className="h-full w-2/3 rounded-full bg-gradient-to-r from-orange-500 to-orange-600" />
                 </div>
               </div>
             </div>
 
-            <div className="lg:w-2/5 relative">
-               <div className="relative rounded-2xl overflow-hidden shadow-2xl border-8 border-white group">
-                  <Image 
-                    src="/hero-biker.png" 
-                    alt="Jos Delivery Biker" 
-                    width={1200}
-                    height={1600}
-                    priority
-                    className="w-full h-full object-cover aspect-[4/5] group-hover:scale-105 transition-transform duration-1000"
-                  />
-
-                  <div className="absolute inset-0 bg-slate-900/10 pointer-events-none" />
-                  <div className="absolute top-6 left-6 right-6">
-                     <div className="bg-white/95 backdrop-blur-md p-4 rounded-xl shadow-xl flex items-center gap-4 border border-white">
-                        <div className="w-10 h-10 bg-orange-600 rounded-lg flex items-center justify-center">
-                           <Truck className="w-5 h-5 text-white" />
-                        </div>
-                        <div>
-                           <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest leading-none mb-1">Live Tracking</p>
-                           <p className="text-sm font-bold text-slate-900 leading-none">Biker: Terminus → Rayfield</p>
-                        </div>
-                     </div>
-                  </div>
-               </div>
-               
-               {/* Decorative floating element */}
-               <div className="absolute -bottom-6 -right-6 bg-white p-6 rounded-xl shadow-2xl border border-slate-100 z-20 hidden lg:block animate-bounce-subtle">
-                  <div className="flex items-center gap-4">
-                     <div className="w-10 h-10 bg-emerald-500/10 rounded-lg flex items-center justify-center">
-                        <ShieldCheck className="w-5 h-5 text-emerald-600" />
-                     </div>
-                     <div>
-                        <p className="text-xs font-black text-slate-900 uppercase">Insured</p>
-                        <p className="text-[10px] text-slate-400">Secure Delivery</p>
-                     </div>
-                  </div>
-               </div>
+            <div className="absolute -left-6 top-1/2 hidden items-center gap-3 rounded-2xl border border-slate-100 bg-white p-4 shadow-[var(--shadow-lift)] animate-float lg:flex">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50">
+                <ShieldCheck className="h-5 w-5 text-emerald-600" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-slate-900">Secure delivery</p>
+                <p className="text-xs text-slate-500">Verified riders only</p>
+              </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Trusted By Section */}
-      <div className="py-12 border-b border-slate-50 overflow-hidden bg-white">
-        <div className="container mx-auto px-6">
-           <div className="flex flex-wrap items-center justify-center gap-12 opacity-30 grayscale transition-all hover:opacity-50 hover:grayscale-0">
-              <span className="text-xl font-black tracking-tighter text-slate-500 italic">EVERYONE</span>
-              <span className="text-xl font-black tracking-tighter text-slate-500">METROLINE</span>
-              <span className="text-xl font-black tracking-tighter text-slate-500 italic">SWIFTPACK</span>
-              <span className="text-xl font-black tracking-tighter text-slate-500">NEXUSFLY</span>
-              <span className="text-xl font-black tracking-tighter text-slate-500 italic">CITYDROP</span>
-           </div>
+      {/* ───────── Stats strip ───────── */}
+      <section className="border-y border-slate-100 bg-slate-50/60">
+        <div className="mx-auto grid max-w-7xl grid-cols-2 gap-y-8 px-4 py-10 sm:px-6 md:grid-cols-4">
+          {[
+            { value: counts && counts.shipments > 0 ? `${compact(counts.shipments)}+` : "—", label: "Deliveries completed" },
+            { value: counts && counts.users > 0 ? `${compact(counts.users)}+` : "—", label: "Registered customers" },
+            { value: "<45 min", label: "Typical delivery time" },
+            { value: "24/7", label: "Live support" },
+          ].map((s) => (
+            <div key={s.label} className="text-center md:border-r md:border-slate-200 md:last:border-r-0">
+              <p className="font-display text-3xl font-bold tracking-tight text-slate-900 tabular-nums">{s.value}</p>
+              <p className="mt-1 text-sm text-slate-500">{s.label}</p>
+            </div>
+          ))}
         </div>
-      </div>
+      </section>
 
-      {/* Services Section */}
-      <section className="py-32 bg-white">
-        <div className="container mx-auto px-6">
-          <div className="max-w-2xl mb-20 space-y-4">
-             <h2 className="text-[10px] font-black text-orange-600 uppercase tracking-[0.4em]">Our Core Services</h2>
-             <p className="text-4xl font-black text-slate-900 tracking-tight leading-tight">Professional solutions for <br/> the Jos community.</p>
+      {/* ───────── Services ───────── */}
+      <section className="py-24 lg:py-28">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6">
+          <div className="max-w-2xl">
+            <p className="eyebrow">What we do</p>
+            <h2 className="mt-3 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
+              Everything you need moved, handled in one place.
+            </h2>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div className="group p-12 rounded-2xl bg-slate-50 border border-slate-100 hover:bg-white hover:shadow-2xl transition-all duration-500">
-              <div className="w-14 h-14 bg-white rounded-xl flex items-center justify-center mb-8 shadow-sm border border-slate-100">
-                <Globe className="w-6 h-6 text-orange-600" />
-              </div>
-              <h3 className="text-2xl font-bold text-slate-900 mb-4 tracking-tight">Inter-City Shipping</h3>
-              <p className="text-slate-500 leading-relaxed font-medium text-sm">Send and receive packages across Jos and other major cities with guaranteed safety.</p>
-            </div>
-
-            <div className="group p-12 rounded-2xl bg-slate-50 border border-slate-100 hover:bg-white hover:shadow-2xl transition-all duration-500">
-              <div className="w-14 h-14 bg-white rounded-xl flex items-center justify-center mb-8 shadow-sm border border-slate-100">
-                <Box className="w-6 h-6 text-slate-900" />
-              </div>
-              <h3 className="text-2xl font-bold text-slate-900 mb-4 tracking-tight">Last-Mile Delivery</h3>
-              <p className="text-slate-500 leading-relaxed font-medium text-sm">Hyper-local delivery from Terminus to every corner of Jos in under 45 minutes.</p>
-            </div>
-
-            <div className="group p-12 rounded-2xl bg-orange-600 shadow-xl shadow-orange-600/20 text-white">
-              <div className="w-14 h-14 bg-white rounded-xl flex items-center justify-center mb-8 shadow-sm">
-                <Utensils className="w-6 h-6 text-orange-600" />
-              </div>
-              <h3 className="text-2xl font-bold mb-4 tracking-tight">Transly Food</h3>
-              <p className="text-orange-50/80 leading-relaxed font-medium text-sm mb-8">Premium meals from our kitchen to your Jos doorstep. Fresh, hot, and exceptionally fast.</p>
-              <button onClick={() => navigate.push("/food")} className="inline-flex items-center gap-2 font-black text-[10px] uppercase tracking-widest hover:translate-x-1 transition-transform">
-                Browse Menu <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
+          <div className="mt-14 grid gap-6 md:grid-cols-3">
+            {services.map(({ icon: Icon, title, text, href, cta, featured }) => (
+              <Link
+                key={title}
+                href={href}
+                className={
+                  featured
+                    ? "group relative overflow-hidden rounded-3xl bg-gradient-to-br from-orange-500 to-orange-700 p-8 text-white shadow-[var(--shadow-brand)] transition-transform hover:-translate-y-1"
+                    : "group rounded-3xl border border-slate-200 bg-white p-8 shadow-[var(--shadow-soft)] card-hover"
+                }
+              >
+                {featured && <div className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-white/10" />}
+                <div className={featured ? "flex h-12 w-12 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/20" : "flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-50 text-orange-600 ring-1 ring-orange-100"}>
+                  <Icon className="h-6 w-6" />
+                </div>
+                <h3 className="mt-6 text-xl font-semibold">{title}</h3>
+                <p className={featured ? "mt-2 text-sm leading-relaxed text-orange-50/90" : "mt-2 text-sm leading-relaxed text-slate-500"}>{text}</p>
+                <span className={featured ? "mt-6 inline-flex items-center gap-1.5 text-sm font-semibold" : "mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-orange-600"}>
+                  {cta} <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                </span>
+              </Link>
+            ))}
           </div>
         </div>
       </section>
 
-      {/* How It Works */}
-      <section className="py-32 bg-slate-50 border-y border-slate-100">
-        <div className="container mx-auto px-6">
-           <div className="text-center max-w-2xl mx-auto mb-20 space-y-4">
-              <h2 className="text-[10px] font-black text-orange-600 uppercase tracking-[0.4em]">How It Works</h2>
-              <p className="text-4xl font-black text-slate-900 tracking-tight leading-tight">Delivery in three simple steps.</p>
-           </div>
+      {/* ───────── How it works ───────── */}
+      <section className="border-y border-slate-100 bg-slate-50/60 py-24 lg:py-28">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6">
+          <div className="mx-auto max-w-2xl text-center">
+            <p className="eyebrow">How it works</p>
+            <h2 className="mt-3 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">Delivered in three simple steps.</h2>
+          </div>
 
-           <div className="grid grid-cols-1 md:grid-cols-3 gap-16 relative">
-              {/* Connector Line */}
-              <div className="hidden md:block absolute top-12 left-1/4 right-1/4 h-px border-t border-dashed border-slate-300 z-0" />
-              
-              <div className="relative z-10 text-center space-y-6">
-                 <div className="w-24 h-24 bg-white rounded-2xl flex items-center justify-center mx-auto shadow-xl border border-slate-100 group-hover:scale-110 transition-transform">
-                    <Search className="w-10 h-10 text-orange-600" />
-                 </div>
-                 <div className="space-y-2">
-                    <h4 className="text-xl font-bold text-slate-900">1. Request</h4>
-                    <p className="text-slate-500 text-sm font-medium">Enter your pick-up and drop-off locations in Jos.</p>
-                 </div>
-              </div>
-
-              <div className="relative z-10 text-center space-y-6">
-                 <div className="w-24 h-24 bg-white rounded-2xl flex items-center justify-center mx-auto shadow-xl border border-slate-100 group-hover:scale-110 transition-transform">
-                    <Truck className="w-10 h-10 text-orange-600" />
-                 </div>
-                 <div className="space-y-2">
-                    <h4 className="text-xl font-bold text-slate-900">2. Match</h4>
-                    <p className="text-slate-500 text-sm font-medium">We instantly match you with the nearest available biker.</p>
-                 </div>
-              </div>
-
-              <div className="relative z-10 text-center space-y-6">
-                 <div className="w-24 h-24 bg-white rounded-2xl flex items-center justify-center mx-auto shadow-xl border border-slate-100 group-hover:scale-110 transition-transform">
-                    <CheckCircle2 className="w-10 h-10 text-orange-600" />
-                 </div>
-                 <div className="space-y-2">
-                    <h4 className="text-xl font-bold text-slate-900">3. Delivered</h4>
-                    <p className="text-slate-500 text-sm font-medium">Track your biker in real-time until they reach your door.</p>
-                 </div>
-              </div>
-           </div>
+          <ol className="relative mt-16 grid gap-10 md:grid-cols-3 md:gap-8">
+            <div className="pointer-events-none absolute left-[16%] right-[16%] top-7 hidden h-px bg-gradient-to-r from-transparent via-slate-300 to-transparent md:block" />
+            {steps.map(({ icon: Icon, title, text }, i) => (
+              <li key={title} className="relative text-center">
+                <div className="relative mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-orange-600 shadow-[var(--shadow-card)] ring-1 ring-slate-200">
+                  <Icon className="h-6 w-6" />
+                  <span className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">
+                    {i + 1}
+                  </span>
+                </div>
+                <h3 className="mt-6 text-lg font-semibold text-slate-900">{title}</h3>
+                <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-slate-500">{text}</p>
+              </li>
+            ))}
+          </ol>
         </div>
       </section>
 
-      {/* Why Choose Us */}
-      <section className="py-32 bg-slate-950 text-white overflow-hidden">
-        <div className="container mx-auto px-6">
-          <div className="flex flex-col lg:flex-row gap-20">
-            <div className="lg:w-1/2 space-y-12">
-               <div className="space-y-4">
-                  <h2 className="text-[10px] font-black text-orange-500 uppercase tracking-[0.4em]">The Transly Advantage</h2>
-                  <p className="text-5xl font-black tracking-tight leading-tight">Built for Jos. <br/> Optimized for reliability.</p>
-               </div>
-               
-               <div className="grid grid-cols-1 sm:grid-cols-2 gap-10">
-                  <div className="space-y-4">
-                     <div className="w-10 h-10 rounded-lg bg-slate-900 flex items-center justify-center border border-slate-800">
-                        <CheckCircle2 className="w-5 h-5 text-orange-500" />
-                     </div>
-                     <h4 className="text-lg font-bold">Jos Local Experts</h4>
-                     <p className="text-sm text-slate-400 leading-relaxed">Our bikers know every street in Jos, ensuring no delays.</p>
+      {/* ───────── Why Transly ───────── */}
+      <section className="relative overflow-hidden bg-slate-950 py-24 text-white lg:py-28">
+        <div className="pointer-events-none absolute -left-40 top-0 h-96 w-96 rounded-full bg-orange-600/20 blur-[120px]" />
+        <div className="relative mx-auto grid max-w-7xl gap-16 px-4 sm:px-6 lg:grid-cols-2 lg:items-center">
+          <div>
+            <p className="eyebrow !text-orange-400">The Transly advantage</p>
+            <h2 className="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">
+              Built for Jos. <span className="text-slate-400">Optimised for reliability.</span>
+            </h2>
+            <div className="mt-12 grid gap-8 sm:grid-cols-2">
+              {benefits.map(({ icon: Icon, title, text }) => (
+                <div key={title}>
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/5 ring-1 ring-white/10">
+                    <Icon className="h-5 w-5 text-orange-400" />
                   </div>
-                  <div className="space-y-4">
-                     <div className="w-10 h-10 rounded-lg bg-slate-900 flex items-center justify-center border border-slate-800">
-                        <CheckCircle2 className="w-5 h-5 text-orange-500" />
-                     </div>
-                     <h4 className="text-lg font-bold">Secure Logistics</h4>
-                     <p className="text-sm text-slate-400 leading-relaxed">State-of-the-art tracking and background-verified riders.</p>
-                  </div>
-                  <div className="space-y-4">
-                     <div className="w-10 h-10 rounded-lg bg-slate-900 flex items-center justify-center border border-slate-800">
-                        <CheckCircle2 className="w-5 h-5 text-orange-500" />
-                     </div>
-                     <h4 className="text-lg font-bold">Transparent Pricing</h4>
-                     <p className="text-sm text-slate-400 leading-relaxed">No hidden fees. See your price before you book.</p>
-                  </div>
-                  <div className="space-y-4">
-                     <div className="w-10 h-10 rounded-lg bg-slate-900 flex items-center justify-center border border-slate-800">
-                        <CheckCircle2 className="w-5 h-5 text-orange-500" />
-                     </div>
-                     <h4 className="text-lg font-bold">24/7 Local Support</h4>
-                     <p className="text-sm text-slate-400 leading-relaxed">Dedicated agents in Jos ready to help you anytime.</p>
-                  </div>
-               </div>
+                  <h3 className="mt-4 font-semibold">{title}</h3>
+                  <p className="mt-1.5 text-sm leading-relaxed text-slate-400">{text}</p>
+                </div>
+              ))}
             </div>
+          </div>
 
-            <div className="lg:w-1/2 relative">
-               <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-4 pt-12">
-                     <div className="bg-slate-900 p-8 rounded-2xl border border-slate-800">
-                        <p className="text-3xl font-black mb-1">{`${count.ALL_SHIPMENT.toLocaleString()}+`}</p>
-                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Delivered in Jos</p>
-                     </div>
-                     <div className="bg-orange-600 p-8 rounded-2xl text-white">
-                        <p className="text-3xl font-black mb-1">99.9%</p>
-                        <p className="text-[10px] font-black text-orange-200 uppercase tracking-widest">Success Rate</p>
-                     </div>
-                  </div>
-                  <div className="space-y-4">
-                     <div className="bg-slate-800 p-8 rounded-2xl border border-slate-700">
-                        <p className="text-3xl font-black mb-1">24/7</p>
-                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Live Help</p>
-                     </div>
-                     <div className="bg-slate-900 p-8 rounded-2xl border border-slate-800 h-64 overflow-hidden relative group">
-                        <Image src="https://images.unsplash.com/photo-1551288049-bebda4e38f71?q=80&w=2070&auto=format&fit=crop" width={2070} height={1380} alt="Dashboard" className="absolute inset-0 w-full h-full object-cover opacity-30 group-hover:scale-105 transition-transform duration-700" />
-                        <div className="relative z-10">
-                           <p className="text-sm font-bold leading-tight">Optimized <br/> Jos Logistics</p>
-                        </div>
-                     </div>
-                  </div>
-               </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-4 pt-10">
+              <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-7">
+                <Zap className="h-5 w-5 text-orange-400" />
+                <p className="mt-6 font-display text-4xl font-bold tabular-nums">
+                  {counts && counts.shipments > 0 ? `${compact(counts.shipments)}+` : "Fast"}
+                </p>
+                <p className="mt-1 text-sm text-slate-400">Deliveries across Jos</p>
+              </div>
+              <div className="rounded-3xl bg-gradient-to-br from-orange-500 to-orange-700 p-7">
+                <Clock className="h-5 w-5 text-orange-100" />
+                <p className="mt-6 font-display text-4xl font-bold">&lt;45m</p>
+                <p className="mt-1 text-sm text-orange-100">Typical in-city delivery</p>
+              </div>
+            </div>
+            <div className="space-y-4">
+              <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-7">
+                <Headphones className="h-5 w-5 text-orange-400" />
+                <p className="mt-6 font-display text-4xl font-bold">24/7</p>
+                <p className="mt-1 text-sm text-slate-400">Live chat support</p>
+              </div>
+              <div className="relative h-56 overflow-hidden rounded-3xl border border-white/10">
+                <Image
+                  src="https://images.unsplash.com/photo-1551288049-bebda4e38f71?q=80&w=900&auto=format&fit=crop"
+                  alt=""
+                  fill
+                  sizes="(min-width: 1024px) 300px, 50vw"
+                  className="object-cover opacity-40"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950 to-transparent" />
+                <p className="absolute bottom-6 left-6 right-6 font-semibold leading-snug">Real-time visibility on every delivery</p>
+              </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* CTA Section */}
-
-      <section className="py-32 bg-slate-50 border-t border-slate-100">
-        <div className="container mx-auto px-6">
-           <div className="bg-white rounded-2xl p-12 lg:p-24 text-center space-y-10 border border-slate-200 shadow-xl">
-              <h2 className="text-4xl lg:text-6xl font-black text-slate-900 tracking-tight">Experience the future of <br/> Jos logistics today.</h2>
-              <p className="max-w-xl mx-auto text-lg text-slate-500 font-medium">Join thousands of Jos residents and businesses who trust Transly for their daily needs.</p>
-              <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-                 <Button onClick={() => navigate.push("/signup")} size="lg" className="h-14 px-10 rounded-lg font-bold bg-orange-500 text-white">Get Started Free</Button>
-                 <Button onClick={() => navigate.push("/request")} variant="outline" size="lg" className="h-14 px-10 rounded-lg font-bold border-slate-200">Book a Biker</Button>
+      {/* ───────── CTA ───────── */}
+      <section className="py-24 lg:py-28">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6">
+          <div className="relative overflow-hidden rounded-[32px] bg-gradient-to-br from-orange-500 via-orange-600 to-orange-700 px-6 py-16 text-center shadow-[var(--shadow-brand)] sm:px-16 lg:py-20">
+            <div className="pointer-events-none absolute inset-0 bg-grid opacity-20 [mask-image:radial-gradient(ellipse_at_center,black,transparent_70%)]" />
+            <div className="relative">
+              <h2 className="mx-auto max-w-2xl text-3xl font-bold tracking-tight text-white text-balance sm:text-5xl">
+                Your next delivery is a few taps away.
+              </h2>
+              <p className="mx-auto mt-4 max-w-xl text-lg text-orange-50/90">
+                Join the residents and businesses across Jos who rely on Transly every day.
+              </p>
+              <div className="mt-10 flex flex-col justify-center gap-3 sm:flex-row">
+                <Button size="lg" onClick={() => router.push("/signup")} className="bg-white !text-orange-700 hover:bg-orange-50 hover:shadow-lg">
+                  Create a free account
+                </Button>
+                <Button size="lg" onClick={() => router.push("/request")} className="bg-white/10 ring-1 ring-white/30 hover:bg-white/20">
+                  Book a rider <ArrowRight className="h-4 w-4" />
+                </Button>
               </div>
-           </div>
+            </div>
+          </div>
         </div>
       </section>
 

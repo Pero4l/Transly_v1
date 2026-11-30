@@ -1,257 +1,179 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
-import { Card, CardContent, CardHeader, CardTitle, CardFooter } from "@/components/ui/Card";
-import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
-import { Send, User as UserIcon, Search, Check, MessageCircle, ArrowLeft, Loader2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowLeft, MessageCircle } from "lucide-react";
+import { Card } from "@/components/ui/Card";
+import { EmptyState, Skeleton } from "@/components/ui/Feedback";
+import { ChatThread } from "@/components/chat/ChatThread";
+import { Avatar, SearchInput } from "@/components/admin/Table";
 import { getSocket } from "@/lib/socket";
 import { useSession } from "@/lib/sessionContext";
 import { apiFetch } from "@/lib/api";
+import { timeAgo } from "@/lib/format";
+import type { ChatMessage } from "@/lib/useSupportChat";
+import { cn } from "@/lib/cn";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Conversation = any;
 
 export default function AdminChatPage() {
-  const { user, token, loading: sessionLoading } = useSession();
-  const [conversations, setConversations] = useState<any[]>([]);
-  const [selectedConv, setSelectedConv] = useState<any>(null);
-  const [mobileView, setMobileView] = useState<'list' | 'chat'>('list');
-  const [messages, setMessages] = useState<any[]>([]);
-  const [input, setInput] = useState("");
+  const { user, token } = useSession();
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [messagesLoading, setMessagesLoading] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const socket = getSocket();
+  const [query, setQuery] = useState("");
+
+  const otherUser = useCallback((c: Conversation) => (c.user1Id === user?.id ? c.user2 : c.user1) || c.customer || {}, [user]);
 
   useEffect(() => {
-    if (!sessionLoading && token) {
-        fetchConversations();
-    }
-  }, [sessionLoading, token]);
+    apiFetch("/chat/conversations", {}, token)
+      .then((res) => res.json())
+      .then((data) => data.success && setConversations(data.conversations || []))
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, [token]);
 
+  // Load the selected thread
   useEffect(() => {
-    if (selectedConv) {
-      socket.emit("join_conversation", selectedConv.id);
-      fetchMessages(selectedConv.id);
-      
-      // Mark as read on selection
-      if (user) {
-        socket.emit("mark_as_read", { conversationId: selectedConv.id, userId: user.id });
-      }
-      setConversations(prev => prev.map(c => 
-        c.id === selectedConv.id ? { ...c, unreadCount: 0 } : c
-      ));
+    if (!selectedId || !user) return;
+    const socket = getSocket();
+    socket.emit("join_conversation", selectedId);
+    socket.emit("mark_as_read", { conversationId: selectedId, userId: user.id });
+    apiFetch(`/chat/${selectedId}/messages`, {}, token)
+      .then((res) => res.json())
+      .then((data) => data.success && setMessages(data.messages || []))
+      .catch(() => {})
+      .finally(() => setMessagesLoading(false));
+  }, [selectedId, user, token]);
 
-      socket.on("receive_message", (msg) => {
-        if (msg.conversationId === selectedConv.id) {
-          setMessages((prev) => [...prev, msg]);
-          // Mark as read since we are looking at it
-          if (user) {
-            socket.emit("mark_as_read", { conversationId: selectedConv.id, userId: user.id });
-          }
-        }
-        
-        // Update last message and unread count if not selected
-        setConversations(prev => prev.map(c => 
-          c.id === msg.conversationId ? { 
-            ...c, 
-            lastMessage: msg.text,
-            unreadCount: (selectedConv?.id === msg.conversationId || msg.senderId === user?.id) ? 0 : (c.unreadCount || 0) + 1
-          } : c
-        ));
-      });
-
-      socket.on("new_message_notification", (data) => {
-          if (selectedConv?.id !== data.conversationId) {
-             setConversations(prev => prev.map(c => 
-                c.id === data.conversationId ? { ...c, unreadCount: (c.unreadCount || 0) + 1, lastMessage: data.text } : c
-             ));
-          }
-      });
-
-      return () => {
-        socket.off("receive_message");
-        socket.off("new_message_notification");
-      };
-    }
-  }, [selectedConv]);
-
+  // Live updates for every conversation
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
-
-  const fetchConversations = async () => {
-    if (!token) return;
-    try {
-      const res = await apiFetch("/chat/conversations", {}, token);
-      const data = await res.json();
-      if (data.success) {
-        setConversations(data.conversations);
+    if (!user) return;
+    const socket = getSocket();
+    const onMessage = (msg: ChatMessage) => {
+      if (msg.conversationId === selectedId) {
+        setMessages((prev) => [...prev, msg]);
+        socket.emit("mark_as_read", { conversationId: selectedId, userId: user.id });
       }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchMessages = async (convId: string) => {
-    if (!token) return;
-    setMessagesLoading(true);
-    try {
-      const res = await apiFetch(`/chat/${convId}/messages`, {}, token);
-      const data = await res.json();
-      if (data.success) {
-        setMessages(data.messages);
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setMessagesLoading(false);
-    }
-  };
-
-  const handleSend = () => {
-    if (!input.trim() || !selectedConv || !user) return;
-
-    const msgData = {
-      conversationId: selectedConv.id,
-      senderId: user.id,
-      text: input,
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === msg.conversationId
+            ? { ...c, lastMessage: msg.text, updatedAt: msg.createdAt || new Date().toISOString(), unreadCount: msg.conversationId === selectedId || msg.senderId === user.id ? 0 : (c.unreadCount || 0) + 1 }
+            : c,
+        ),
+      );
     };
+    const onNotify = (data: { conversationId?: string; text?: string }) => {
+      if (data.conversationId && data.conversationId !== selectedId) {
+        setConversations((prev) => prev.map((c) => (c.id === data.conversationId ? { ...c, unreadCount: (c.unreadCount || 0) + 1, lastMessage: data.text, updatedAt: new Date().toISOString() } : c)));
+      }
+    };
+    socket.on("receive_message", onMessage);
+    socket.on("new_message_notification", onNotify);
+    return () => {
+      socket.off("receive_message", onMessage);
+      socket.off("new_message_notification", onNotify);
+    };
+  }, [user, selectedId]);
 
-    socket.emit("send_message", msgData);
-    setInput("");
+  const send = (text: string) => {
+    const t = text.trim();
+    if (!t || !selectedId || !user) return false;
+    getSocket().emit("send_message", { conversationId: selectedId, senderId: user.id, text: t });
+    return true;
   };
 
-  const handleSelectConv = (conv: any) => {
-    setSelectedConv(conv);
-    setMobileView('chat');
-  };
+  const list = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return [...conversations]
+      .filter((c) => {
+        const o = otherUser(c);
+        return !q || `${o.name || ""} ${o.email || ""} ${c.lastMessage || ""}`.toLowerCase().includes(q);
+      })
+      .sort((a, b) => +new Date(b.updatedAt || 0) - +new Date(a.updatedAt || 0));
+  }, [conversations, query, otherUser]);
 
-  const getOtherUser = (conv: any) => {
-    return conv.user1Id === user?.id ? conv.user2 : conv.user1;
-  };
+  const selected = conversations.find((c) => c.id === selectedId);
+  const selectedUser = selected ? otherUser(selected) : null;
 
   return (
-    <div className="flex flex-col md:flex-row h-[calc(100vh-100px)] md:h-[calc(100vh-140px)] gap-0 md:gap-6 animate-in fade-in duration-500 overflow-hidden">
-      {/* Sidebar List */}
-      <Card className={`${mobileView === 'chat' ? 'hidden md:flex' : 'flex'} w-full md:w-80 flex-col border-0 md:border shadow-sm overflow-hidden h-full`}>
-        <CardHeader className="border-b bg-slate-50/50 py-4">
-          <div className="flex items-center justify-between mb-2">
-             <h2 className="font-bold text-lg text-slate-800">Support Chats</h2>
-             {conversations.reduce((acc, c) => acc + (c.unreadCount || 0), 0) > 0 && (
-               <span className="bg-orange-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
-                 {conversations.reduce((acc, c) => acc + (c.unreadCount || 0), 0)} UNREAD
-               </span>
-             )}
-          </div>
-          <div className="relative">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
-            <Input className="pl-9 h-9 text-sm" placeholder="Search chats..." />
-          </div>
-        </CardHeader>
-        <CardContent className="flex-1 overflow-y-auto p-0">
+    <div className="flex h-[calc(100dvh-8rem)] gap-6 lg:h-[calc(100dvh-10rem)]">
+      {/* Inbox */}
+      <Card className={cn("flex w-full flex-col overflow-hidden md:w-80 md:shrink-0", selectedId && "hidden md:flex")}>
+        <div className="space-y-3 border-b border-slate-100 p-4">
+          <h1 className="text-lg font-semibold text-slate-900">Messages</h1>
+          <SearchInput value={query} onChange={setQuery} placeholder="Search conversations" />
+        </div>
+        <div className="flex-1 overflow-y-auto">
           {loading ? (
-            <div className="p-10 text-center text-slate-500 text-sm">Loading chats...</div>
-          ) : conversations.length === 0 ? (
-            <div className="p-10 text-center text-slate-500 text-sm">No conversations found.</div>
+            <div className="space-y-2 p-3">
+              {Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-16" />)}
+            </div>
+          ) : list.length === 0 ? (
+            <p className="p-8 text-center text-sm text-slate-500">{conversations.length ? "No matches" : "No conversations yet"}</p>
           ) : (
-            conversations.map((conv) => {
-              const other = getOtherUser(conv);
+            list.map((c) => {
+              const o = otherUser(c);
+              const unread = c.unreadCount || 0;
               return (
-                <div 
-                  key={conv.id} 
-                  onClick={() => handleSelectConv(conv)}
-                  className={`p-4 border-b border-slate-50 cursor-pointer hover:bg-slate-50 transition-colors relative group ${selectedConv?.id === conv.id ? 'bg-orange-50/50 border-l-4 border-l-orange-600' : ''}`}
+                <button
+                  key={c.id}
+                  onClick={() => {
+                    setSelectedId(c.id);
+                    setMessagesLoading(true);
+                    setConversations((prev) => prev.map((x) => (x.id === c.id ? { ...x, unreadCount: 0 } : x)));
+                  }}
+                  className={cn(
+                    "flex w-full items-center gap-3 border-l-2 px-4 py-3 text-left transition-colors",
+                    c.id === selectedId ? "border-orange-600 bg-orange-50/60" : "border-transparent hover:bg-slate-50",
+                  )}
                 >
-                  <div className="flex justify-between items-start mb-1">
-                    <span className="font-bold text-slate-800 text-sm">{getOtherUser(conv)?.name || 'Unknown User'}</span>
-                    <span className="text-[10px] text-slate-400 capitalize">{getOtherUser(conv)?.role}</span>
+                  <Avatar name={o.name} className="h-10 w-10" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className={cn("truncate text-sm", unread ? "font-semibold text-slate-900" : "font-medium text-slate-700")}>{o.name || "Customer"}</p>
+                      <span className="shrink-0 text-[11px] text-slate-400">{c.updatedAt ? timeAgo(c.updatedAt) : ""}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className={cn("truncate text-xs", unread ? "text-slate-700" : "text-slate-500")}>{c.lastMessage || "No messages yet"}</p>
+                      {unread > 0 && <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-orange-600 px-1 text-[10px] font-bold text-white">{unread}</span>}
+                    </div>
                   </div>
-                  <div className="flex justify-between items-center">
-                    <p className="text-xs text-slate-500 line-clamp-1 flex-1">{conv.lastMessage || 'No messages yet'}</p>
-                    {conv.unreadCount > 0 && (
-                      <span className="ml-2 bg-orange-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full min-w-[18px] text-center">
-                        {conv.unreadCount}
-                      </span>
-                    )}
-                  </div>
-                </div>
+                </button>
               );
             })
           )}
-        </CardContent>
+        </div>
       </Card>
 
-      {/* Main Chat Area */}
-      <Card className={`${mobileView === 'list' ? 'hidden md:flex' : 'flex'} flex-1 flex-col border-0 md:border shadow-sm overflow-hidden bg-white h-full`}>
-        {selectedConv ? (
+      {/* Thread */}
+      <Card className={cn("flex min-w-0 flex-1 flex-col overflow-hidden", !selectedId && "hidden md:flex")}>
+        {selected ? (
           <>
-            <CardHeader className="border-b py-3 px-4 md:px-6 bg-slate-50/30">
-              <div className="flex items-center gap-3">
-                <Button variant="ghost" size="icon" onClick={() => setMobileView('list')} className="md:hidden -ml-2">
-                   <ArrowLeft className="h-5 w-5" />
-                </Button>
-                <div className="h-8 w-8 md:h-10 md:w-10 rounded-full bg-orange-100 flex items-center justify-center text-orange-600">
-                  <UserIcon className="h-4 w-4 md:h-5 md:w-5" />
-                </div>
-                <div>
-                  <CardTitle className="text-sm md:text-md font-bold text-slate-900">{getOtherUser(selectedConv)?.name}</CardTitle>
-                  <div className="flex items-center gap-1.5">
-                    <div className="h-1.5 w-1.5 bg-green-500 rounded-full" />
-                    <span className="text-[10px] md:text-xs text-slate-500 font-medium tracking-tight">Active chatting</span>
-                  </div>
-                </div>
+            <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-3">
+              <button onClick={() => setSelectedId(null)} aria-label="Back to inbox" className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 md:hidden">
+                <ArrowLeft className="h-5 w-5" />
+              </button>
+              <Avatar name={selectedUser?.name} className="h-10 w-10" />
+              <div className="min-w-0">
+                <p className="truncate font-semibold text-slate-900">{selectedUser?.name || "Customer"}</p>
+                <p className="truncate text-xs text-slate-500">{selectedUser?.email}{selectedUser?.phone ? ` · ${selectedUser.phone}` : ""}</p>
               </div>
-            </CardHeader>
-            <CardContent className="flex-1 overflow-y-auto p-4 md:p-6 space-y-4 bg-slate-50/20">
-              {messagesLoading ? (
-                <div className="flex flex-col items-center justify-center h-full space-y-3">
-                   <Loader2 className="h-10 w-10 animate-spin text-orange-600" />
-                   <p className="text-sm text-slate-500 animate-pulse">Fetching messages...</p>
-                </div>
-              ) : (
-                <>
-                  {messages.map((msg, i) => (
-                    <div key={i} className={`flex ${msg.senderId === user?.id ? 'justify-end' : 'justify-start'}`}>
-                      <div className={`max-w-[85%] md:max-w-[70%] p-3 mt-5 rounded-2xl text-sm shadow-sm ${
-                        msg.senderId === user?.id 
-                          ? 'bg-orange-600 text-white rounded-tr-none' 
-                          : 'bg-white text-slate-800 rounded-tl-none border border-slate-100'
-                      }`}>
-                        {msg.text}
-                        <div className={`text-[9px] mt-1 flex items-center justify-end gap-1 ${msg.senderId === user?.id ? 'text-orange-200' : 'text-slate-400'}`}>
-                          {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                          {msg.senderId === user?.id && <Check className="h-2.5 w-2.5" />}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                  <div ref={messagesEndRef} />
-                </>
-              )}
-            </CardContent>
-            <CardFooter className="p-3 md:p-4 border-t border-slate-100">
-              <div className="flex w-full gap-2 md:gap-3">
-                <Input 
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyPress={(e) => e.key === 'Enter' && handleSend()}
-                  placeholder="Respond to client..."
-                  className="rounded-xl border-slate-200 focus-visible:ring-orange-600 h-10 md:h-11 text-sm"
-                />
-                <Button onClick={handleSend} size="icon" className="rounded-xl bg-orange-600 hover:bg-orange-700 h-10 w-10 md:h-11 md:w-11 flex-shrink-0 shadow-lg shadow-orange-100">
-                  <Send className="h-4 w-4" />
-                </Button>
-              </div>
-            </CardFooter>
+            </div>
+            <ChatThread
+              messages={messages}
+              selfId={user?.id}
+              loading={messagesLoading}
+              onSend={send}
+              emptyTitle="No messages yet"
+              emptyText="Start the conversation — the customer will see your reply instantly."
+            />
           </>
         ) : (
-          <div className="flex-1 flex flex-col items-center justify-center text-center p-10 bg-slate-50/30">
-             <div className="h-16 w-16 md:h-20 md:w-20 bg-white rounded-full flex items-center justify-center shadow-lg shadow-slate-200/50 mb-6">
-               <MessageCircle className="h-8 w-8 md:h-10 md:w-10 text-slate-300" />
-             </div>
-             <h3 className="text-lg font-bold text-slate-900 mb-2">Select a chat to start responding</h3>
-             <p className="text-sm text-slate-500 max-w-xs">Communicate with customers and drivers in real-time to provide support.</p>
+          <div className="flex flex-1 items-center justify-center p-6">
+            <EmptyState icon={MessageCircle} title="Select a conversation" description="Choose a customer from the inbox to read and reply." className="border-0 bg-transparent" />
           </div>
         )}
       </Card>

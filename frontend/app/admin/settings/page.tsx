@@ -1,220 +1,178 @@
 "use client";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/Card";
+
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import { ChefHat, Package, Save } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
-import { useState, useEffect } from "react";
-import { Loader2, Save, MapPin } from "lucide-react";
+import { Card } from "@/components/ui/Card";
+import { Label } from "@/components/ui/Input";
+import { AddressInput } from "@/components/ui/AddressInput";
+import { PageHeader, Skeleton } from "@/components/ui/Feedback";
 import { useSession } from "@/lib/sessionContext";
-import { Autocomplete } from "@react-google-maps/api";
-import { useRef } from "react";
-import { useGoogleMaps } from "@/components/providers/GoogleMapsProvider";
+import { apiFetch } from "@/lib/api";
+import { formatNaira } from "@/lib/format";
 
+type Settings = {
+  SHIPMENT_BASE_FARE: string;
+  SHIPMENT_PRICE_PER_KM: string;
+  FOOD_BASE_FARE: string;
+  FOOD_PRICE_PER_KM: string;
+  FOOD_ORIGIN_LOCATION: string;
+};
+type Key = keyof Settings;
 
+// Same fallbacks the backend applies when a key has never been saved
+const DEFAULTS: Settings = {
+  SHIPMENT_BASE_FARE: "1500",
+  SHIPMENT_PRICE_PER_KM: "500",
+  FOOD_BASE_FARE: "100",
+  FOOD_PRICE_PER_KM: "200",
+  FOOD_ORIGIN_LOCATION: "Transly Kitchen, Jos",
+};
+
+function MoneyField({ id, label, value, onChange, hint }: { id: string; label: string; value: string; onChange: (v: string) => void; hint?: string }) {
+  return (
+    <div>
+      <Label htmlFor={id}>{label}</Label>
+      <div className="relative">
+        <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-medium text-slate-400">₦</span>
+        <input
+          id={id}
+          type="number"
+          min={0}
+          step="any"
+          inputMode="decimal"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="field pl-8 tabular-nums"
+          required
+        />
+      </div>
+      {hint && <p className="mt-1.5 text-xs text-slate-400">{hint}</p>}
+    </div>
+  );
+}
 
 export default function AdminSettingsPage() {
-  const { user, token, loading: sessionLoading } = useSession();
-  const [loading, setLoading] = useState(false);
-  const [fetching, setFetching] = useState(true);
-  const [settings, setSettings] = useState({
-    SHIPMENT_BASE_FARE: "1500",
-    SHIPMENT_PRICE_PER_KM: "500",
-    FOOD_BASE_FARE: "100",
-    FOOD_PRICE_PER_KM: "200",
-    FOOD_ORIGIN_LOCATION: "Transly Kitchen, Jos"
-  });
+  const { token } = useSession();
+  const [saved, setSaved] = useState<Settings>(DEFAULTS);
+  const [form, setForm] = useState<Settings>(DEFAULTS);
+  const [loading, setLoading] = useState(true);
+  const [savingSection, setSavingSection] = useState<string | null>(null);
 
-  const { isLoaded } = useGoogleMaps();
-
-  const autocompleteRef = useRef<google.maps.places.Autocomplete | null>(null);
-
-  useEffect(() => {
-    if (!sessionLoading && token) {
-        fetchSettings();
-    }
-  }, [sessionLoading, token]);
-
-  const fetchSettings = async () => {
-    if (!token) return;
+  const load = useCallback(async () => {
     try {
-      const res = await fetch("https://transly-wr1m.onrender.com/admin/settings", {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      const res = await apiFetch("/admin/settings", {}, token);
       const data = await res.json();
       if (data.success) {
-        setSettings({
-          SHIPMENT_BASE_FARE: data.settings.SHIPMENT_BASE_FARE || data.settings.BASE_FARE || "1500",
-          SHIPMENT_PRICE_PER_KM: data.settings.SHIPMENT_PRICE_PER_KM || data.settings.PRICE_PER_MILE || "500",
-          FOOD_BASE_FARE: data.settings.FOOD_BASE_FARE || data.settings.BASE_FARE || "100",
-          FOOD_PRICE_PER_KM: data.settings.FOOD_PRICE_PER_KM || data.settings.PRICE_PER_MILE || "200",
-          FOOD_ORIGIN_LOCATION: data.settings.FOOD_ORIGIN_LOCATION || "Transly Kitchen, Jos"
-        });
+        const s = data.settings || {};
+        const next: Settings = {
+          SHIPMENT_BASE_FARE: String(s.SHIPMENT_BASE_FARE ?? s.BASE_FARE ?? DEFAULTS.SHIPMENT_BASE_FARE),
+          SHIPMENT_PRICE_PER_KM: String(s.SHIPMENT_PRICE_PER_KM ?? s.PRICE_PER_MILE ?? DEFAULTS.SHIPMENT_PRICE_PER_KM),
+          FOOD_BASE_FARE: String(s.FOOD_BASE_FARE ?? s.BASE_FARE ?? DEFAULTS.FOOD_BASE_FARE),
+          FOOD_PRICE_PER_KM: String(s.FOOD_PRICE_PER_KM ?? s.PRICE_PER_MILE ?? DEFAULTS.FOOD_PRICE_PER_KM),
+          FOOD_ORIGIN_LOCATION: String(s.FOOD_ORIGIN_LOCATION ?? DEFAULTS.FOOD_ORIGIN_LOCATION),
+        };
+        setSaved(next);
+        setForm(next);
       }
-    } catch (err) {
-      console.error(err);
     } finally {
-      setFetching(false);
+      setLoading(false);
     }
-  };
+  }, [token]);
 
-  const handleUpdate = async (key: string, value: string) => {
-    setLoading(true);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const set = (key: Key) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
+
+  const saveSection = async (section: string, keys: Key[]) => {
+    const changed = keys.filter((k) => form[k] !== saved[k]);
+    if (changed.length === 0) return;
+    setSavingSection(section);
     try {
-        const res = await fetch("https://transly-wr1m.onrender.com/admin/settings", {
-            method: "POST",
-            headers: { 
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${token}` 
-            },
-            body: JSON.stringify({ key, value })
-        });
-        if (res.ok) {
-            alert(`${key.replace('_', ' ')} updated successfully`);
-        }
-    } catch (err) {
-        alert("Failed to update settings");
-    } finally {
-        setLoading(false);
-    }
-  };
-
-  const onPlaceChanged = () => {
-    if (autocompleteRef.current !== null) {
-      const place = autocompleteRef.current.getPlace();
-      if (place && place.formatted_address) {
-        setSettings({ ...settings, FOOD_ORIGIN_LOCATION: place.formatted_address });
+      for (const key of changed) {
+        const res = await apiFetch("/admin/settings", { method: "POST", body: JSON.stringify({ key, value: form[key] }) }, token);
+        if (!res.ok) throw new Error(key);
       }
+      setSaved((s) => ({ ...s, ...Object.fromEntries(changed.map((k) => [k, form[k]])) }));
+      toast.success(`${section} settings saved`);
+    } catch {
+      toast.error("Some settings couldn't be saved. Please try again.");
+    } finally {
+      setSavingSection(null);
     }
   };
 
-  if (fetching) return <div className="p-10 text-center"><Loader2 className="h-8 w-8 animate-spin mx-auto text-orange-600" /></div>;
+  const isDirty = (keys: Key[]) => keys.some((k) => form[k] !== saved[k]);
+  const example = (base: string, perKm: string) => formatNaira(Number(base || 0) + 10 * Number(perKm || 0));
+
+  const SHIPMENT_KEYS: Key[] = ["SHIPMENT_BASE_FARE", "SHIPMENT_PRICE_PER_KM"];
+  const FOOD_KEYS: Key[] = ["FOOD_BASE_FARE", "FOOD_PRICE_PER_KM", "FOOD_ORIGIN_LOCATION"];
+
+  if (loading) {
+    return (
+      <>
+        <PageHeader title="Settings" description="Pricing and delivery configuration." />
+        <div className="space-y-6">
+          <Skeleton className="h-60 rounded-2xl" />
+          <Skeleton className="h-72 rounded-2xl" />
+        </div>
+      </>
+    );
+  }
 
   return (
-    <div className="space-y-6 max-w-4xl">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900 tracking-tight">System Settings</h1>
-        <p className="text-sm text-slate-500">Configure global platform behavior.</p>
-      </div>
+    <>
+      <PageHeader title="Settings" description="Pricing and delivery configuration. Changes apply to new orders immediately." />
 
-      <Card className="border-0 shadow-sm">
-        <CardHeader>
-          <CardTitle>Parcel Shipment Pricing</CardTitle>
-          <CardDescription>Configure the rates for regular parcel deliveries.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-             <div className="space-y-2">
-               <label className="text-sm font-medium text-slate-700">Base Fare (₦)</label>
-               <div className="flex gap-2">
-                <Input 
-                    value={settings.SHIPMENT_BASE_FARE} 
-                    onChange={(e) => setSettings({...settings, SHIPMENT_BASE_FARE: e.target.value})}
-                    placeholder="1500"
-                />
-                <Button size="sm" onClick={() => handleUpdate('SHIPMENT_BASE_FARE', settings.SHIPMENT_BASE_FARE)} disabled={loading}>
-                    <Save className="h-4 w-4" />
-                </Button>
-               </div>
-             </div>
-             <div className="space-y-2">
-               <label className="text-sm font-medium text-slate-700">Per KM Rate (₦)</label>
-               <div className="flex gap-2">
-                <Input 
-                    value={settings.SHIPMENT_PRICE_PER_KM}
-                    onChange={(e) => setSettings({...settings, SHIPMENT_PRICE_PER_KM: e.target.value})}
-                    placeholder="500"
-                />
-                <Button size="sm" onClick={() => handleUpdate('SHIPMENT_PRICE_PER_KM', settings.SHIPMENT_PRICE_PER_KM)} disabled={loading}>
-                    <Save className="h-4 w-4" />
-                </Button>
-               </div>
-             </div>
-          </div>
-          <p className="text-xs text-slate-400 italic">Example: A 10 KM delivery will cost ₦{parseInt(settings.SHIPMENT_BASE_FARE) + (10 * parseInt(settings.SHIPMENT_PRICE_PER_KM))}</p>
-        </CardContent>
-      </Card>
-
-      <Card className="border-0 shadow-sm">
-        <CardHeader>
-          <CardTitle>Food Delivery Pricing</CardTitle>
-          <CardDescription>Configure the rates for food orders from Transly Kitchen.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-             <div className="space-y-2">
-               <label className="text-sm font-medium text-slate-700">Food Base Fare (₦)</label>
-               <div className="flex gap-2">
-                <Input 
-                    value={settings.FOOD_BASE_FARE} 
-                    onChange={(e) => setSettings({...settings, FOOD_BASE_FARE: e.target.value})}
-                    placeholder="100"
-                />
-                <Button size="sm" onClick={() => handleUpdate('FOOD_BASE_FARE', settings.FOOD_BASE_FARE)} disabled={loading}>
-                    <Save className="h-4 w-4" />
-                </Button>
-               </div>
-             </div>
-             <div className="space-y-2">
-               <label className="text-sm font-medium text-slate-700">Food Per KM Rate (₦)</label>
-               <div className="flex gap-2">
-                <Input 
-                    value={settings.FOOD_PRICE_PER_KM}
-                    onChange={(e) => setSettings({...settings, FOOD_PRICE_PER_KM: e.target.value})}
-                    placeholder="200"
-                />
-                <Button size="sm" onClick={() => handleUpdate('FOOD_PRICE_PER_KM', settings.FOOD_PRICE_PER_KM)} disabled={loading}>
-                    <Save className="h-4 w-4" />
-                </Button>
-               </div>
-             </div>
-          </div>
-          <p className="text-xs text-slate-400 italic">Example: A 10 KM food delivery will cost ₦{parseInt(settings.FOOD_BASE_FARE) + (10 * parseInt(settings.FOOD_PRICE_PER_KM))}</p>
-        </CardContent>
-      </Card>
-
-      <Card className="border-0 shadow-sm">
-        <CardHeader>
-          <CardTitle>Food Delivery Settings</CardTitle>
-          <CardDescription>Configure where food orders originate from for distance calculations.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <div className="space-y-2">
-            <label className="text-sm font-medium text-slate-700">Food Origin Location (Google Verified)</label>
-            <div className="flex gap-2">
-              {isLoaded ? (
-                <Autocomplete
-                  onLoad={(autocomplete) => { autocompleteRef.current = autocomplete; }}
-                  onPlaceChanged={onPlaceChanged}
-                  className="flex-1"
-                >
-                  <Input 
-                    value={settings.FOOD_ORIGIN_LOCATION}
-                    onChange={(e) => setSettings({...settings, FOOD_ORIGIN_LOCATION: e.target.value})}
-                    placeholder="Enter kitchen address"
-                  />
-                </Autocomplete>
-              ) : (
-                <Input disabled placeholder="Loading Google Maps..." className="flex-1" />
-              )}
-              <Button onClick={() => handleUpdate('FOOD_ORIGIN_LOCATION', settings.FOOD_ORIGIN_LOCATION)} disabled={loading}>
-                <Save className="h-4 w-4" />
-              </Button>
+      <div className="max-w-3xl space-y-6">
+        <Card>
+          <div className="flex items-start gap-3 border-b border-slate-100 p-6">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-orange-600"><Package className="h-5 w-5" /></div>
+            <div>
+              <h2 className="font-semibold text-slate-900">Package delivery pricing</h2>
+              <p className="text-sm text-slate-500">Price = base fare + (distance × per-km rate)</p>
             </div>
-            <p className="text-[10px] text-slate-400 flex items-center gap-1">
-              <MapPin className="h-3 w-3" /> This location is used as the starting point for all food delivery distance calculations.
-            </p>
           </div>
-        </CardContent>
-      </Card>
-      
-      <Card className="border-0 shadow-sm border-red-100">
-        <CardHeader>
-          <CardTitle className="text-red-600 text-md">Danger Zone</CardTitle>
-          <CardDescription>Irreversible and critical system actions.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Button variant="outline" className="text-red-600 border-red-200 hover:bg-red-50 text-sm">Clear System Global Cache</Button>
-        </CardContent>
-      </Card>
-    </div>
+          <div className="grid gap-5 p-6 sm:grid-cols-2">
+            <MoneyField id="sbf" label="Base fare" value={form.SHIPMENT_BASE_FARE} onChange={set("SHIPMENT_BASE_FARE")} />
+            <MoneyField id="spk" label="Per-km rate" value={form.SHIPMENT_PRICE_PER_KM} onChange={set("SHIPMENT_PRICE_PER_KM")} />
+          </div>
+          <div className="flex flex-col gap-3 border-t border-slate-100 bg-slate-50/60 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-slate-500">A 10 km delivery costs <span className="font-semibold text-slate-900">{example(form.SHIPMENT_BASE_FARE, form.SHIPMENT_PRICE_PER_KM)}</span></p>
+            <Button onClick={() => saveSection("Package pricing", SHIPMENT_KEYS)} disabled={!isDirty(SHIPMENT_KEYS)} loading={savingSection === "Package pricing"}>
+              <Save className="h-4 w-4" /> Save
+            </Button>
+          </div>
+        </Card>
+
+        <Card>
+          <div className="flex items-start gap-3 border-b border-slate-100 p-6">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600"><ChefHat className="h-5 w-5" /></div>
+            <div>
+              <h2 className="font-semibold text-slate-900">Food delivery</h2>
+              <p className="text-sm text-slate-500">Delivery fee and the kitchen location distances are measured from.</p>
+            </div>
+          </div>
+          <div className="grid gap-5 p-6 sm:grid-cols-2">
+            <MoneyField id="fbf" label="Base fare" value={form.FOOD_BASE_FARE} onChange={set("FOOD_BASE_FARE")} />
+            <MoneyField id="fpk" label="Per-km rate" value={form.FOOD_PRICE_PER_KM} onChange={set("FOOD_PRICE_PER_KM")} />
+            <div className="sm:col-span-2">
+              <Label htmlFor="origin">Kitchen address</Label>
+              <AddressInput id="origin" value={form.FOOD_ORIGIN_LOCATION} onChange={set("FOOD_ORIGIN_LOCATION")} placeholder="Kitchen address" />
+              <p className="mt-1.5 text-xs text-slate-400">Used as the starting point for every food delivery distance.</p>
+            </div>
+          </div>
+          <div className="flex flex-col gap-3 border-t border-slate-100 bg-slate-50/60 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-slate-500">A 10 km food delivery costs <span className="font-semibold text-slate-900">{example(form.FOOD_BASE_FARE, form.FOOD_PRICE_PER_KM)}</span></p>
+            <Button onClick={() => saveSection("Food delivery", FOOD_KEYS)} disabled={!isDirty(FOOD_KEYS)} loading={savingSection === "Food delivery"}>
+              <Save className="h-4 w-4" /> Save
+            </Button>
+          </div>
+        </Card>
+      </div>
+    </>
   );
 }

@@ -1,285 +1,265 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Package, Search, User, Menu, Bell, Check, X, Utensils } from "lucide-react";
-import { Button } from "@/components/ui/Button";
-import { LayoutDashboard, PackageSearch, Users, MessageCircle, Truck, Send, Loader2 } from "lucide-react";
-import { getSocket } from "@/lib/socket";
-import { useSession } from "@/lib/sessionContext";
-import { apiFetch } from "@/lib/api";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  Bell,
+  ChevronDown,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  MessageCircle,
+  PackageSearch,
+  Search,
+  Send,
+  Truck,
+  User,
+  Utensils,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { NotificationBell } from "./NotificationBell";
+import { useSession } from "@/lib/sessionContext";
+import { useClickOutside } from "@/lib/useClickOutside";
+import { initials } from "@/lib/format";
+import { cn } from "@/lib/cn";
+
+type NavItem = { href: string; label: string; icon: React.ComponentType<{ className?: string }> };
+
+function navItemsFor(role?: string, loggedIn = false): NavItem[] {
+  if (role === "driver") {
+    return [
+      { href: "/driver", label: "Driver Portal", icon: Truck },
+      { href: "/tracking", label: "Track", icon: PackageSearch },
+    ];
+  }
+  if (role === "admin") {
+    return [
+      { href: "/admin", label: "Admin", icon: LayoutDashboard },
+      { href: "/tracking", label: "Track", icon: PackageSearch },
+    ];
+  }
+  const items: NavItem[] = [
+    { href: "/request", label: "Send a Package", icon: Send },
+    { href: "/food", label: "Order Food", icon: Utensils },
+    { href: "/tracking", label: "Track", icon: PackageSearch },
+  ];
+  if (loggedIn) items.unshift({ href: "/dashboard", label: "Dashboard", icon: LayoutDashboard });
+  return items;
+}
 
 export function Navbar() {
-  const { user, token, logout } = useSession();
+  const { user, logout } = useSession();
   const router = useRouter();
-  const [notifications, setNotifications] = useState<any[]>([]);
-  const [showNotifications, setShowNotifications] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const pathname = usePathname();
+  // The drawer remembers which path it was opened on, so any navigation closes it
+  const [openedOn, setOpenedOn] = useState<string | null>(null);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [scrolled, setScrolled] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+  const closeUserMenu = useCallback(() => setUserMenuOpen(false), []);
+  useClickOutside(userMenuRef, closeUserMenu, userMenuOpen);
 
   useEffect(() => {
-    if (user) {
-      apiFetch("/notifications", {}, token)
-        .then(res => res.json())
-        .then(data => {
-          if (data.success) {
-            setNotifications(data.notifications);
-          }
-        })
-        .catch(console.error);
-
-      // Socket for real-time notifications
-      if (user) {
-        const socket = getSocket();
-        socket.emit("join_personal_room", user.id);
-
-        socket.on("new_message_notification", (data) => {
-          setNotifications(prev => [
-            {
-              id: `chat-${Date.now()}`,
-              message: `New message from ${data.senderName || 'Support'}: ${data.text.substring(0, 30)}...`,
-              read: false,
-              createdAt: new Date().toISOString(),
-              type: 'info'
-            },
-            ...prev
-          ]);
-        });
-
-        socket.on("notification", (data) => {
-          setNotifications(prev => [
-            {
-              id: `notif-${Date.now()}`,
-              message: data.message,
-              read: false,
-              createdAt: data.createdAt || new Date().toISOString(),
-              type: data.type || 'info'
-            },
-            ...prev
-          ]);
-        });
-
-        socket.on("admin_notification", (data) => {
-          if (user.role === 'admin') {
-            setNotifications(prev => [
-              {
-                id: `admin-${Date.now()}`,
-                message: `[ADMIN] ${data.message}`,
-                read: false,
-                createdAt: new Date().toISOString(),
-                type: 'warning'
-              },
-              ...prev
-            ]);
-          }
-        });
-
-        return () => {
-          socket.off("new_message_notification");
-          socket.off("notification");
-          socket.off("admin_notification");
-        };
-      }
-    }
+    const onScroll = () => setScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  const unreadCount = notifications.filter(n => !n.read).length;
+  const mobileOpen = openedOn !== null && openedOn === pathname;
 
-  const markAllAsRead = async () => {
-    try {
-      const res = await apiFetch("/notifications/read-all", {
-        method: "PUT",
-      }, token);
-      if (res.ok) {
-        setNotifications(notifications.map(n => ({ ...n, read: true })));
-      }
-    } catch (err) { console.error(err); }
+  const items = navItemsFor(user?.role, !!user);
+  const isActive = (href: string) => pathname === href || (href !== "/" && pathname?.startsWith(href + "/"));
+
+  const onSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = query.trim();
+    if (!q) return;
+    router.push(`/tracking?number=${encodeURIComponent(q)}`);
+    setQuery("");
   };
 
-
-  const toggleMenu = () => {
-    setMobileMenuOpen(!mobileMenuOpen);
-  };
+  const profileHref = user?.role === "driver" ? "/driver" : "/profile";
+  const notificationsHref = user?.role === "admin" ? "/admin/notifications" : "/notifications";
 
   return (
-    <nav className="sticky top-0 z-50 w-full border-b border-slate-200 bg-white/80 backdrop-blur-md">
-      <div className="container mx-auto px-4 h-16 flex items-center justify-between">
-        <div className="flex items-center space-x-6">
-          <Link href="/" className="flex items-center space-x-2">
-            <Image src="/logo.png" alt="Transly Logo" width={120} height={40} className="h-10 w-auto object-contain" />
+    <header
+      className={cn(
+        "sticky top-0 z-50 w-full border-b transition-all duration-300",
+        scrolled || mobileOpen ? "border-slate-200/80 bg-white/85 backdrop-blur-xl shadow-[0_1px_0_rgb(15_23_42/0.02)]" : "border-transparent bg-white/60 backdrop-blur-md",
+      )}
+    >
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
+        <div className="flex items-center gap-8">
+          <Link href="/" className="flex shrink-0 items-center" aria-label="Transly home">
+            <Image src="/logo.png" alt="Transly" width={132} height={44} className="h-11 w-auto object-contain" priority />
           </Link>
 
-          <div className="hidden lg:flex items-center space-x-4">
-            {user?.role === 'driver' && (
-              <button onClick={() => router.push("/driver")} className="text-sm font-medium text-slate-600 hover:text-orange-600 transition-colors">
-                Driver Portal
-              </button>
-            )}
-            {user?.role !== 'driver' && (
-              <button onClick={() => router.push("/dashboard")} className="text-sm font-medium text-slate-600 hover:text-orange-600 transition-colors">
-                Dashboard
-              </button>
-            )}
-            {user?.role !== 'admin' && user?.role !== 'driver' && (
-              <button onClick={() => router.push("/food")} className="text-sm font-medium text-slate-600 hover:text-orange-600 transition-colors">
-                Order Food
-              </button>
-            )}
-            <button onClick={() => router.push("/tracking")} className="text-sm font-medium text-slate-600 hover:text-orange-600 transition-colors">
-              Track Package
-            </button>
-            {user?.role !== 'driver' && user?.role !== 'admin' && (
-              <button onClick={() => router.push("/request")} className="text-sm font-medium text-slate-600 hover:text-orange-600 transition-colors">
-                Send Package
-              </button>
-            )}
-          </div>
+          <nav className="hidden items-center gap-1 lg:flex">
+            {items.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={cn(
+                  "rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                  isActive(item.href) ? "bg-orange-50 text-orange-700" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
+                )}
+              >
+                {item.label}
+              </Link>
+            ))}
+          </nav>
         </div>
 
-        <div className="flex items-center space-x-4">
-          <div className="hidden md:flex relative">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <form onSubmit={onSearch} className="relative hidden md:block">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="Tracking number..."
-              className="h-9 w-64 rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-4 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent transition-all"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Track a package…"
+              aria-label="Tracking number"
+              className="h-10 w-56 rounded-xl border border-slate-200 bg-slate-50/80 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 transition-all focus:w-64 focus:border-orange-500 focus:bg-white focus:ring-4 focus:ring-orange-500/20"
             />
+          </form>
 
+          <NotificationBell />
 
-          </div>
-
-          {user && (
-            <div className="relative">
-              <Button variant="ghost" size="icon" className="relative" onClick={() => setShowNotifications(!showNotifications)}>
-                <Bell className="h-5 w-5 text-slate-600" />
-                {unreadCount > 0 && (
-                  <span className="absolute top-1 right-1 flex h-3 w-3 items-center justify-center rounded-full bg-red-500 text-[8px] text-white font-bold">
-                    {unreadCount}
-                  </span>
-                )}
+          {!user ? (
+            <div className="hidden items-center gap-2 sm:flex">
+              <Button variant="ghost" size="sm" onClick={() => router.push("/login")}>
+                Sign in
               </Button>
-
-              {showNotifications && (
-                <div className="absolute left-[-180px] md:left-auto md:right-0 mt-2 w-72 md:w-80 bg-white border border-slate-200 shadow-xl rounded-lg overflow-hidden z-[100]">
-
-                  <div className="p-3 border-b border-slate-100 flex justify-between items-center bg-slate-50">
-                    <h3 className="font-semibold text-slate-800 text-sm">Notifications</h3>
-                    {unreadCount > 0 && (
-                      <button onClick={markAllAsRead} className="text-xs text-orange-600 hover:underline flex items-center">
-                        <Check className="h-3 w-3 mr-1" /> Mark all read
-                      </button>
-                    )}
+              <Button size="sm" onClick={() => router.push("/signup")}>
+                Get started
+              </Button>
+            </div>
+          ) : (
+            <div className="relative hidden sm:block" ref={userMenuRef}>
+              <button
+                onClick={() => setUserMenuOpen((o) => !o)}
+                aria-expanded={userMenuOpen}
+                className="flex items-center gap-2 rounded-xl py-1 pl-1 pr-2 transition-colors hover:bg-slate-100"
+              >
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-orange-500 to-orange-700 text-xs font-bold text-white">
+                  {initials(user.name)}
+                </span>
+                <span className="hidden max-w-[120px] truncate text-sm font-semibold text-slate-700 md:block">{user.name?.split(" ")[0]}</span>
+                <ChevronDown className={cn("h-4 w-4 text-slate-400 transition-transform", userMenuOpen && "rotate-180")} />
+              </button>
+              {userMenuOpen && (
+                <div className="absolute right-0 mt-2 w-60 origin-top-right overflow-hidden rounded-2xl border border-slate-200 bg-white p-1.5 shadow-[var(--shadow-lift)] animate-scale-in">
+                  <div className="px-3 py-2.5">
+                    <p className="truncate text-sm font-semibold text-slate-900">{user.name}</p>
+                    <p className="truncate text-xs text-slate-500">{user.email}</p>
                   </div>
-                  <div className="max-h-[300px] overflow-y-auto">
-                    {notifications.length === 0 ? (
-                      <div className="p-4 text-center text-sm text-slate-500">No notifications yet.</div>
-                    ) : (
-                      notifications.slice(0, 10).map((n: any) => (
-                        <div key={n.id} className={`p-3 border-b border-slate-50 text-sm ${n.read ? 'opacity-60 bg-white' : 'bg-orange-50/50'}`}>
-                          <p className="text-slate-800 font-medium">{n.message}</p>
-                          <span className="text-xs text-slate-500 mt-1 block">{new Date(n.createdAt).toLocaleTimeString()}</span>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                  <div className="p-2 border-t border-slate-100 bg-slate-50">
-                    <Link href={user.role === 'admin' ? "/admin/notifications" : "/notifications"} onClick={() => setShowNotifications(false)} className="block text-center text-xs text-orange-600 font-bold hover:underline py-1">
-                      View all notifications
-                    </Link>
-                  </div>
+                  <div className="my-1 h-px bg-slate-100" />
+                  <MenuLink href={profileHref} icon={User} onClick={closeUserMenu}>
+                    {user.role === "driver" ? "Driver portal" : "Profile & settings"}
+                  </MenuLink>
+                  <MenuLink href="/chat" icon={MessageCircle} onClick={closeUserMenu}>
+                    Support chat
+                  </MenuLink>
+                  <MenuLink href={notificationsHref} icon={Bell} onClick={closeUserMenu}>
+                    Notifications
+                  </MenuLink>
+                  <div className="my-1 h-px bg-slate-100" />
+                  <button
+                    onClick={logout}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50"
+                  >
+                    <LogOut className="h-4 w-4" /> Sign out
+                  </button>
                 </div>
               )}
             </div>
           )}
 
-          {!user ? (
-            <Button onClick={() => router.push("/login")} size="sm" className="hidden md:flex bg-orange-500 text-white font-bold px-6">
-              Sign In
-            </Button>
-
-          ) : (
-            <div className="hidden md:flex items-center space-x-2">
-              <Button onClick={() => router.push(user.role === 'driver' ? '/driver' : '/profile')} size="sm" className="rounded-lg bg-orange-500 hover:bg-orange-600 border-none px-4">
-                <User className="h-4 w-4 mr-2 text-white" />
-                Profile
-              </Button>
-              <Button size="sm" variant="outline" onClick={logout} className="rounded-lg border-red-500 text-slate-600 hover:bg-red-700 px-4">
-                Logout
-              </Button>
-
-
-            </div>
-          )}
-
-          {user && (
-            <Button onClick={toggleMenu} variant="ghost" size="icon" className="lg:hidden">
-              {!mobileMenuOpen ? <Menu className="h-5 w-5 text-black" /> : <X className="h-5 w-5 text-orange-700" />}
-            </Button>
-          )}
-
-
+          <button
+            onClick={() => setOpenedOn(mobileOpen ? null : pathname)}
+            aria-label={mobileOpen ? "Close menu" : "Open menu"}
+            aria-expanded={mobileOpen}
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-700 hover:bg-slate-100 lg:hidden"
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
         </div>
       </div>
 
-      {mobileMenuOpen && (
-        <div className="lg:hidden absolute top-16 left-0 right-0 bg-white border-b border-slate-200 shadow-xl z-50 animate-in fade-in slide-in-from-top-2 duration-200">
-          <nav className="space-y-1 px-4 pt-4 pb-6">
-            <button onClick={() => { toggleMenu(); router.push(user?.role === 'admin' ? "/admin" : "/dashboard"); }} className="w-full text-left flex items-center px-4 py-3 text-sm font-semibold rounded-lg bg-slate-50 text-slate-700 hover:bg-orange-50 hover:text-orange-600 transition-all">
-              <LayoutDashboard className="h-5 w-5 mr-3 text-slate-400" />
-              {user?.role === 'admin' ? 'Admin Dashboard' : 'Dashboard'}
-            </button>
-
-            <button onClick={() => { toggleMenu(); router.push(user?.role === 'driver' ? '/driver' : '/profile'); }} className="w-full text-left flex items-center px-4 py-3 text-sm font-semibold rounded-lg bg-slate-50 text-slate-700 hover:bg-orange-50 hover:text-orange-600 transition-all">
-              <User className="h-5 w-5 mr-3 text-slate-400" />
-              {user?.role === 'driver' ? 'Driver Portal' : 'Profile Settings'}
-            </button>
-
-            {user?.role !== 'admin' && user?.role !== 'driver' && (
-              <button onClick={() => { toggleMenu(); router.push("/request"); }} className="w-full text-left flex items-center px-4 py-3 text-sm font-semibold rounded-lg bg-slate-50 text-slate-700 hover:bg-orange-50 hover:text-orange-600 transition-all">
-                <Send className="h-5 w-5 mr-3 text-slate-400" />
-                Send Package
-              </button>
+      {mobileOpen && (
+        <div className="border-t border-slate-100 bg-white lg:hidden animate-fade-in">
+          <div className="mx-auto max-w-7xl space-y-1 px-4 pb-6 pt-3">
+            <form onSubmit={onSearch} className="relative mb-3 md:hidden">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Enter tracking number"
+                className="field pl-9"
+              />
+            </form>
+            {items.map((item) => (
+              <MobileLink key={item.href} href={item.href} icon={item.icon} active={isActive(item.href)}>
+                {item.label}
+              </MobileLink>
+            ))}
+            {user && (
+              <>
+                <MobileLink href={profileHref} icon={User} active={isActive(profileHref)}>
+                  {user.role === "driver" ? "Driver portal" : "Profile & settings"}
+                </MobileLink>
+                <MobileLink href="/chat" icon={MessageCircle} active={isActive("/chat")}>
+                  Support chat
+                </MobileLink>
+                <MobileLink href={notificationsHref} icon={Bell} active={isActive(notificationsHref)}>
+                  Notifications
+                </MobileLink>
+              </>
             )}
-
-            <button onClick={() => { toggleMenu(); router.push("/tracking"); }} className="w-full text-left flex items-center px-4 py-3 text-sm font-semibold rounded-lg bg-slate-50 text-slate-700 hover:bg-orange-50 hover:text-orange-600 transition-all">
-              <PackageSearch className="h-5 w-5 mr-3 text-slate-400" />
-              Track Package
-            </button>
-
-            <button onClick={() => { toggleMenu(); router.push("/food"); }} className="w-full text-left flex items-center px-4 py-3 text-sm font-semibold rounded-lg bg-slate-50 text-slate-700 hover:bg-orange-50 hover:text-orange-600 transition-all">
-              <Utensils className="h-5 w-5 mr-3 text-slate-400" />
-              Order Food
-            </button>
-
-            <button onClick={() => { toggleMenu(); router.push("/chat"); }} className="w-full text-left flex items-center justify-between px-4 py-3 text-sm font-semibold rounded-lg bg-slate-50 text-slate-700 hover:bg-orange-50 hover:text-orange-600 transition-all">
-              <div className="flex items-center">
-                <MessageCircle className="h-5 w-5 mr-3 text-slate-400" />
-                Support Chat
-              </div>
-              {/* Optional message counter logic could be injected here */}
-            </button>
-
-            <button onClick={() => { toggleMenu(); router.push(user?.role === 'admin' ? '/admin/notifications' : '/notifications'); }} className="w-full text-left flex items-center justify-between px-4 py-3 text-sm font-semibold rounded-lg bg-slate-50 text-slate-700 hover:bg-orange-50 hover:text-orange-600 transition-all">
-              <div className="flex items-center">
-                <Bell className="h-5 w-5 mr-3 text-slate-400" />
-                Notifications
-              </div>
-              {unreadCount > 0 && <span className="bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">{unreadCount}</span>}
-            </button>
-
-            <div className="pt-4 mt-4 border-t border-slate-100">
-              <button
-                onClick={() => { logout(); toggleMenu(); }}
-                className="w-full flex items-center px-4 py-3 text-sm font-semibold rounded-lg bg-red-50 text-red-600 hover:bg-red-100 transition-all"
-              >
-                <X className="h-5 w-5 mr-3" />
-                Logout
-              </button>
+            <div className="mt-3 border-t border-slate-100 pt-4">
+              {user ? (
+                <button onClick={logout} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold text-red-600 hover:bg-red-50">
+                  <LogOut className="h-5 w-5" /> Sign out
+                </button>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  <Button variant="outline" onClick={() => router.push("/login")}>Sign in</Button>
+                  <Button onClick={() => router.push("/signup")}>Get started</Button>
+                </div>
+              )}
             </div>
-          </nav>
+          </div>
         </div>
       )}
-    </nav>
+    </header>
+  );
+}
+
+function MenuLink({ href, icon: Icon, children, onClick }: { href: string; icon: NavItem["icon"]; children: React.ReactNode; onClick?: () => void }) {
+  return (
+    <Link href={href} onClick={onClick} className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900">
+      <Icon className="h-4 w-4 text-slate-400" />
+      {children}
+    </Link>
+  );
+}
+
+function MobileLink({ href, icon: Icon, active, children }: { href: string; icon: NavItem["icon"]; active?: boolean; children: React.ReactNode }) {
+  return (
+    <Link
+      href={href}
+      className={cn(
+        "flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold transition-colors",
+        active ? "bg-orange-50 text-orange-700" : "text-slate-700 hover:bg-slate-50",
+      )}
+    >
+      <Icon className={cn("h-5 w-5", active ? "text-orange-600" : "text-slate-400")} />
+      {children}
+    </Link>
   );
 }
