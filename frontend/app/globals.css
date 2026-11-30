@@ -162,6 +162,39 @@
   }
 }
 
+/* Google Places suggestion list: must float above drawers/modals (z-50) and match the UI */
+.pac-container {
+  z-index: 10000 !important;
+  margin-top: 6px;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.75rem;
+  box-shadow: var(--shadow-lift);
+  font-family: var(--font-sans);
+  overflow: hidden;
+}
+.pac-container::after {
+  /* "powered by Google" logo — keep it, just give it room */
+  margin: 4px 8px;
+}
+.pac-item {
+  padding: 0.5rem 0.875rem;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  cursor: pointer;
+  border-top-color: #f1f5f9;
+}
+.pac-item:hover,
+.pac-item-selected {
+  background: var(--color-brand-50);
+}
+.pac-item-query {
+  font-size: 0.875rem;
+  color: #0f172a;
+}
+.pac-matched {
+  color: var(--color-brand-700);
+}
+
 @layer utilities {
   .glass {
     background: rgb(255 255 255 / 0.75);

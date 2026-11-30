@@ -47,6 +47,11 @@ const Shipment = sequelize.define('Shipment', {
     type: DataTypes.FLOAT,
     defaultValue: 0.0,
   },
+  // Exact map pins (nullable; older shipments only have address text)
+  originLat: { type: DataTypes.DOUBLE, allowNull: true },
+  originLng: { type: DataTypes.DOUBLE, allowNull: true },
+  destLat: { type: DataTypes.DOUBLE, allowNull: true },
+  destLng: { type: DataTypes.DOUBLE, allowNull: true },
   price: {
     type: DataTypes.DECIMAL(10, 2),
     allowNull: true,

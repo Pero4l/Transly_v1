@@ -1,7 +1,8 @@
-const { Shipment, User, DriverProfile, Setting, Notification } = require('../models');
+const { Shipment, User, DriverProfile, Setting, Notification, Review } = require('../models');
 const sendEmail = require('../utils/sendEmail');
 const { buildNotificationTemplate } = require('../utils/emailTemplates');
 const { getIO } = require('../config/socket');
+const { parseCoords, sanitizeDistance } = require('../utils/geo');
 
 let DEFAULT_PRICE_PER_MILE = 0;
 let DEFAULT_BASE_FARE = 0;
@@ -37,19 +38,34 @@ exports.createShipment = async (req, res) => {
     senderPhone,
     receiverName,
     receiverPhone,
-    receiverAddress
+    receiverAddress,
+    originCoords,
+    destCoords
   } = req.body;
+  if (!req.user.phone) {
+    return res.status(400).json({ success: false, code: 'PHONE_REQUIRED', error: 'Please add your phone number to your profile before sending a package.' });
+  }
+  if (!receiverName || !receiverPhone || !receiverAddress) {
+    return res.status(400).json({ success: false, error: "Please fill in the receiver's name, phone number and address." });
+  }
   try {
     const trackingNumber = 'TRK-' + Math.floor(100000 + Math.random() * 900000);
-    const price = await calculatePrice(distance || 0);
+    const km = sanitizeDistance(distance);
+    const price = await calculatePrice(km);
+    const from = parseCoords(originCoords);
+    const to = parseCoords(destCoords);
 
     const shipment = await Shipment.create({
       trackingNumber,
       customerId: req.user.id,
       origin,
       destination,
-      distance: distance || 0,
+      distance: km,
       price,
+      originLat: from ? from.lat : null,
+      originLng: from ? from.lng : null,
+      destLat: to ? to.lat : null,
+      destLng: to ? to.lng : null,
       description,
       productType,
       senderName,
@@ -207,7 +223,8 @@ exports.getShipmentById = async (req, res) => {
     const shipment = await Shipment.findByPk(req.params.id, {
       include: [
         { model: User, as: 'driver', attributes: ['name', 'phone'] },
-        { model: User, as: 'customer', attributes: ['name', 'phone', 'email'] }
+        { model: User, as: 'customer', attributes: ['name', 'phone', 'email'] },
+        { model: Review, as: 'review' }
       ]
     });
 

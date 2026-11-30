@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { Bell, LayoutDashboard, LogOut, Mail, MessageCircle, PackageSearch, Settings, Truck, Users, Utensils } from "lucide-react";
+import { Bell, LayoutDashboard, MessageSquareText, LogOut, Mail, MessageCircle, PackageSearch, Settings, Truck, Users, Utensils } from "lucide-react";
 import { useSession } from "@/lib/sessionContext";
 import { apiFetch } from "@/lib/api";
 import { getSocket } from "@/lib/socket";
@@ -19,6 +19,7 @@ export const ADMIN_NAV = [
       { href: "/admin/shipments", label: "Shipments", icon: PackageSearch },
       { href: "/admin/food", label: "Food menu", icon: Utensils },
       { href: "/admin/chat", label: "Messages", icon: MessageCircle, badge: "messages" as const },
+      { href: "/admin/feedback", label: "Reviews & ideas", icon: MessageSquareText },
     ],
   },
   {

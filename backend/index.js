@@ -86,6 +86,7 @@ const paymentRoutes = require('./routes/payment');
 const foodRoutes = require('./routes/food');
 const foodOrderRoutes = require('./routes/foodOrders');
 const countRoutes = require('./routes/count');
+const feedbackRoutes = require('./routes/feedback');
 
 app.use('/auth', authRoutes);
 app.use('/shipments', shipmentRoutes);
@@ -95,6 +96,7 @@ app.use('/chat', chatRoutes);
 app.use('/payment', paymentRoutes);
 app.use('/food', foodRoutes);
 app.use('/foodOrders', foodOrderRoutes);
+app.use('/feedback', feedbackRoutes);
 
 app.get("/", (req, res) => {
   res.status(200).json({

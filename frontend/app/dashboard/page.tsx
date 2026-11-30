@@ -20,6 +20,7 @@ import { Card } from "@/components/ui/Card";
 import { StatusBadge } from "@/components/ui/Badge";
 import { EmptyState, Skeleton, StatCard } from "@/components/ui/Feedback";
 import { ShipmentDetails } from "@/components/shipments/ShipmentDetails";
+import { SuggestionBox } from "@/components/feedback/SuggestionBox";
 import { useSession } from "@/lib/sessionContext";
 import { apiFetch } from "@/lib/api";
 import { formatNaira, timeAgo } from "@/lib/format";
@@ -254,6 +255,7 @@ export default function DashboardPage() {
                     </div>
                   </div>
                 </Card>
+                <SuggestionBox />
               </div>
             </div>
           </>

@@ -2,18 +2,19 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Autocomplete } from "@react-google-maps/api";
 import { toast } from "sonner";
-import { ArrowRight, Clock, Lock, MapPin, Minus, Plus, Search, ShoppingBag, Truck, User, Utensils, X } from "lucide-react";
+import { AlertCircle, ArrowRight, Clock, Loader2, Lock, MapPin, Minus, Plus, Search, ShoppingBag, Truck, User, Utensils, X } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Button } from "@/components/ui/Button";
 import { Input, Label } from "@/components/ui/Input";
 import { EmptyState, Skeleton } from "@/components/ui/Feedback";
 import { useGoogleMaps } from "@/components/providers/GoogleMapsProvider";
+import { AddressInput } from "@/components/ui/AddressInput";
 import { useSession } from "@/lib/sessionContext";
 import { apiFetch } from "@/lib/api";
 import { formatNaira } from "@/lib/format";
 import { cn } from "@/lib/cn";
+import { geocodeAddress, pointKey, roundKm, routeBetween, JOS_CENTER, type LatLng } from "@/lib/geo";
 
 interface FoodItem {
   id: string;
@@ -28,22 +29,13 @@ interface CartItem extends FoodItem {
 }
 
 const FALLBACK_IMAGE = "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?q=80&w=800&auto=format&fit=crop";
-const JOS_CENTER = { lat: 9.8965, lng: 8.8583 };
 // Same fallbacks the backend uses when pricing a food order
 const DEFAULT_SETTINGS = { FOOD_BASE_FARE: 100, FOOD_PRICE_PER_KM: 200, FOOD_ORIGIN_LOCATION: "Transly Kitchen, Jos" };
 
-function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
-  const R = 6371;
-  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
-  const dLon = ((b.lng - a.lng) * Math.PI) / 180;
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
-}
-
 export default function FoodStorePage() {
-  const { user, token } = useSession();
+  const { user, token, setUserData } = useSession();
   const router = useRouter();
-  const { isLoaded } = useGoogleMaps();
+  const { isLoaded, failed: mapsFailed } = useGoogleMaps();
 
   const [foods, setFoods] = useState<FoodItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -57,9 +49,15 @@ export default function FoodStorePage() {
   const [address, setAddress] = useState("");
   const [receiverName, setReceiverName] = useState("");
   const [receiverPhone, setReceiverPhone] = useState("");
-  const [distance, setDistance] = useState(0);
-  const [locating, setLocating] = useState(false);
-  const autocompleteRef = useRef<google.maps.places.Autocomplete | null>(null);
+  // Google sign-ups start without a phone number; collect it here instead of failing the order
+  const [myPhone, setMyPhone] = useState("");
+  const needsMyPhone = deliveryType === "self" && !!user && !user.phone;
+  // Pins are keyed by the text they were resolved from, so stale results never price a different address
+  const [kitchen, setKitchen] = useState<{ for: string; at: LatLng } | null>(null);
+  const [dest, setDest] = useState<{ for: string; at: LatLng } | null>(null);
+  const [destStatus, setDestStatus] = useState<"idle" | "locating" | "notfound">("idle");
+  const [route, setRoute] = useState<{ key: string; km: number } | null>(null);
+  const geocodeSeq = useRef(0);
 
   // Menu + public pricing
   useEffect(() => {
@@ -87,37 +85,67 @@ export default function FoodStorePage() {
     if (user?.address) setAddress((a) => a || user.address || "");
   }, [user]);
 
-  // Geocode kitchen + destination, then derive distance
-  const computeDistance = useCallback(
-    (destAddress: string) => {
-      if (!isLoaded || !destAddress.trim()) return;
-      setLocating(true);
-      const geocoder = new google.maps.Geocoder();
-      const geocode = (addr: string) =>
-        geocoder
-          .geocode({ address: addr, componentRestrictions: { country: "NG" } })
-          .then(({ results }) => results[0]?.geometry.location)
-          .catch(() => undefined);
+  const mapsSettled = isLoaded || mapsFailed;
 
-      Promise.all([geocode(destAddress), geocode(settings.FOOD_ORIGIN_LOCATION)])
-        .then(([dest, origin]) => {
-          if (!dest) {
-            setDistance(0);
-            return;
-          }
-          const o = origin ? { lat: origin.lat(), lng: origin.lng() } : JOS_CENTER;
-          setDistance(Math.ceil(haversineKm(o, { lat: dest.lat(), lng: dest.lng() }) * 10) / 10);
-        })
-        .finally(() => setLocating(false));
-    },
-    [isLoaded, settings.FOOD_ORIGIN_LOCATION],
-  );
+  /** Find coordinates for a typed delivery address (latest request wins). */
+  const locateAddress = useCallback(async (text: string) => {
+    const query = text.trim();
+    if (!query) return;
+    const seq = ++geocodeSeq.current;
+    setDestStatus("locating");
+    const hit = await geocodeAddress(query);
+    if (seq !== geocodeSeq.current) return;
+    if (hit) {
+      setDest({ for: query, at: hit });
+      setDestStatus("idle");
+    } else {
+      // Keep an earlier pin if they only appended notes (gate colour, landmark) to a found address
+      setDest((prev) => (prev && query.toLowerCase().startsWith(prev.for.toLowerCase()) ? { ...prev, for: query } : null));
+      setDestStatus((prev) => (prev === "locating" ? "notfound" : prev));
+    }
+  }, []);
 
-  // Recalculate when the cart opens with a saved address, or once pricing/origin settings arrive
+  // Only geocode while the cart is open — no Maps calls for people just browsing the menu
+  const kitchenText = settings.FOOD_ORIGIN_LOCATION;
   useEffect(() => {
-    if (cartOpen && address) computeDistance(address);
+    if (!cartOpen || !mapsSettled || kitchen?.for === kitchenText) return;
+    let cancelled = false;
+    geocodeAddress(kitchenText).then((hit) => {
+      if (!cancelled) setKitchen({ for: kitchenText, at: hit || JOS_CENTER });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cartOpen, mapsSettled, kitchenText, kitchen?.for]);
+
+  // Saved / previously typed address: locate it whenever the cart opens
+  useEffect(() => {
+    if (cartOpen && mapsSettled && address.trim() && dest?.for !== address.trim()) locateAddress(address);
+    // Only on open — typing is handled by suggestions and blur
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cartOpen, computeDistance]);
+  }, [cartOpen, mapsSettled]);
+
+  const trimmed = address.trim();
+  const destAt = dest && dest.for === trimmed ? dest.at : null;
+  const kitchenAt = kitchen?.for === kitchenText ? kitchen.at : null;
+  const routeKey = destAt && kitchenAt ? `${pointKey(kitchenAt)}|${pointKey(destAt)}` : "";
+
+  useEffect(() => {
+    if (!routeKey || !kitchenAt || !destAt) return;
+    let cancelled = false;
+    routeBetween(kitchenAt, destAt).then(({ km }) => {
+      if (!cancelled) setRoute({ key: routeKey, km: roundKm(km) });
+    });
+    return () => {
+      cancelled = true;
+    };
+    // kitchenAt/destAt are captured by routeKey
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeKey]);
+
+  const quoted = !!routeKey && route?.key === routeKey;
+  const distance = quoted ? route.km : 0;
+  const locating = destStatus === "locating" || (!!trimmed && !!destAt && !quoted);
 
   const addToCart = (food: FoodItem) => {
     setCart((prev) => {
@@ -161,13 +189,37 @@ export default function FoodStorePage() {
       toast.error("Add a delivery address.");
       return;
     }
+    if (!quoted) {
+      toast.error(locating ? "Still working out the delivery fee — one moment." : "Choose your address from the suggestions so we can price delivery.");
+      return;
+    }
     if (deliveryType === "third_party" && (!receiverName.trim() || !receiverPhone.trim())) {
       toast.error("Add the receiver's name and phone number.");
       return;
     }
 
+    if (needsMyPhone && myPhone.replace(/\D/g, "").length < 7) {
+      toast.error("Add your phone number so the rider can reach you.");
+      document.getElementById("myphone")?.focus();
+      return;
+    }
+
     setOrdering(true);
     try {
+      let selfPhone = user.phone;
+      if (needsMyPhone) {
+        selfPhone = myPhone.trim();
+        const saved = await apiFetch("/auth/profile", { method: "PUT", body: JSON.stringify({ phone: selfPhone }) }, token);
+        const savedData = await saved.json().catch(() => ({}));
+        if (!saved.ok || !savedData.success) {
+          toast.error("We couldn't save your phone number. Please add it on your profile page.", {
+            action: { label: "Open profile", onClick: () => router.push("/profile") },
+          });
+          return;
+        }
+        setUserData({ phone: selfPhone });
+      }
+
       const res = await apiFetch(
         "/foodOrders",
         {
@@ -176,16 +228,21 @@ export default function FoodStorePage() {
             deliveryType,
             deliveryAddress: address,
             receiverName: deliveryType === "self" ? user.name : receiverName,
-            receiverPhone: deliveryType === "self" ? user.phone : receiverPhone,
+            receiverPhone: deliveryType === "self" ? selfPhone : receiverPhone,
             items: cart.map((i) => ({ foodItemId: i.id, quantity: i.quantity })),
             distance,
+            destCoords: destAt,
           }),
         },
         token,
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        toast.error(data.message || "We couldn't place your order.");
+        if (data.code === "PHONE_REQUIRED" && deliveryType === "self") {
+          toast.error(data.message, { action: { label: "Add phone", onClick: () => router.push("/profile") } });
+        } else {
+          toast.error(data.message || "We couldn't place your order.");
+        }
         return;
       }
 
@@ -404,6 +461,14 @@ export default function FoodStorePage() {
                       ))}
                     </div>
 
+                    {needsMyPhone && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 animate-fade-up">
+                        <Label htmlFor="myphone" className="text-amber-900">Your phone number</Label>
+                        <Input id="myphone" type="tel" value={myPhone} onChange={(e) => setMyPhone(e.target.value)} placeholder="080…" className="bg-white" />
+                        <p className="mt-1.5 text-xs text-amber-800">Your profile doesn&apos;t have a phone number yet. The rider will call this number — we&apos;ll save it to your profile.</p>
+                      </div>
+                    )}
+
                     {deliveryType === "third_party" && (
                       <div className="grid grid-cols-2 gap-3 animate-fade-up">
                         <div>
@@ -419,33 +484,37 @@ export default function FoodStorePage() {
 
                     <div>
                       <Label htmlFor="address">Delivery address</Label>
-                      <div className="relative">
-                        <MapPin className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                        {isLoaded ? (
-                          <Autocomplete
-                            onLoad={(ac) => (autocompleteRef.current = ac)}
-                            onPlaceChanged={() => {
-                              const place = autocompleteRef.current?.getPlace();
-                              if (place?.formatted_address) {
-                                setAddress(place.formatted_address);
-                                computeDistance(place.formatted_address);
-                              }
-                            }}
-                            options={{ componentRestrictions: { country: "ng" } }}
-                          >
-                            <input
-                              id="address"
-                              value={address}
-                              onChange={(e) => setAddress(e.target.value)}
-                              onBlur={() => computeDistance(address)}
-                              className="field pl-9"
-                              placeholder="Where should we deliver in Jos?"
-                            />
-                          </Autocomplete>
-                        ) : (
-                          <input id="address" value={address} onChange={(e) => setAddress(e.target.value)} className="field pl-9" placeholder="Where should we deliver in Jos?" />
-                        )}
-                      </div>
+                      <AddressInput
+                        id="address"
+                        value={address}
+                        onChange={(text) => {
+                          setAddress(text);
+                          if (destStatus === "notfound") setDestStatus("idle");
+                        }}
+                        onPlaceSelect={(place) => {
+                          geocodeSeq.current++;
+                          setDest({ for: place.address.trim(), at: place });
+                          setDestStatus("idle");
+                        }}
+                        onBlur={() => trimmed && !destAt && locateAddress(address)}
+                        detectLocation
+                        placeholder="Where should we deliver in Jos?"
+                      />
+                      {destStatus === "notfound" && !destAt ? (
+                        <p className="mt-1.5 flex items-start gap-1.5 text-xs text-red-600">
+                          <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" /> We couldn&apos;t find that address. Pick one of the suggestions or use your current location.
+                        </p>
+                      ) : locating ? (
+                        <p className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-400">
+                          <Loader2 className="h-3 w-3 animate-spin" /> Working out the delivery fee…
+                        </p>
+                      ) : (
+                        quoted && (
+                          <p className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-400">
+                            <MapPin className="h-3 w-3 text-emerald-600" /> {distance} km from our kitchen
+                          </p>
+                        )
+                      )}
                     </div>
                   </div>
                 </div>
@@ -460,7 +529,7 @@ export default function FoodStorePage() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Delivery {distance > 0 && `(${distance} km)`}</span>
-                  <span className="font-medium text-slate-900">{locating ? "Calculating…" : formatNaira(deliveryFee)}</span>
+                  <span className="font-medium text-slate-900">{locating ? "Calculating…" : quoted ? formatNaira(deliveryFee) : trimmed ? "Address needed" : `From ${formatNaira(settings.FOOD_BASE_FARE)}`}</span>
                 </div>
                 <div className="flex justify-between border-t border-slate-200 pt-3 text-base">
                   <span className="font-semibold text-slate-900">Total</span>

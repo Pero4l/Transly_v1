@@ -23,7 +23,12 @@ const NEXT_ACTION: Record<string, { to: string; label: string; icon: typeof Pack
   in_transit: { to: "delivered", label: "Mark delivered", icon: PackageCheck },
 };
 
-const directionsUrl = (destination: string) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`;
+/** Navigate to the exact pin when we have one; fall back to the address text for older shipments. */
+const directionsUrl = (address: string, lat?: number | null, lng?: number | null) => {
+  const hasPin = lat != null && lng != null && Number.isFinite(Number(lat)) && Number.isFinite(Number(lng));
+  const destination = hasPin ? `${lat},${lng}` : address;
+  return `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${encodeURIComponent(destination)}`;
+};
 
 export default function DriverDashboardPage() {
   const { user, token, loading: sessionLoading } = useSession();
@@ -127,7 +132,7 @@ export default function DriverDashboardPage() {
                     </div>
                   </div>
                   <div className="mt-auto flex flex-wrap gap-2 border-t border-slate-100 bg-slate-50/50 p-4">
-                    <a href={directionsUrl(target)} target="_blank" rel="noopener noreferrer" className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+                    <a href={s.status === "assigned" ? directionsUrl(target, s.originLat, s.originLng) : directionsUrl(target, s.destLat, s.destLng)} target="_blank" rel="noopener noreferrer" className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">
                       <Navigation className="h-4 w-4" /> Directions
                     </a>
                     {(s.status === "assigned" ? s.senderPhone : s.receiverPhone) && (

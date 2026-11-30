@@ -8,6 +8,7 @@ const { authorizeAdmin } = require('../middlewares/adminMiddleware');
 const sendEmail = require('../utils/sendEmail');
 const { buildNotificationTemplate } = require('../utils/emailTemplates');
 const { getIO } = require('../config/socket');
+const { parseCoords, sanitizeDistance } = require('../utils/geo');
 
 // POST /foodOrders - User places an order
 router.post('/', protect, async (req, res) => {
@@ -26,6 +27,18 @@ router.post('/', protect, async (req, res) => {
     if (!user) {
       await t.rollback();
       return res.status(404).json({ message: 'User not found' });
+    }
+
+    // Google sign-ups have no phone yet — the rider needs one to reach the receiver
+    const contactPhone = deliveryType === 'self' ? user.phone : receiverPhone;
+    if (!contactPhone || !String(contactPhone).trim()) {
+      await t.rollback();
+      return res.status(400).json({
+        code: 'PHONE_REQUIRED',
+        message: deliveryType === 'self'
+          ? 'Please add your phone number to your profile before ordering, so the rider can reach you.'
+          : "Please add the receiver's phone number.",
+      });
     }
 
     let totalAmount = 0;
@@ -56,7 +69,9 @@ router.post('/', protect, async (req, res) => {
     const trackingNumber = 'FOOD-' + Math.floor(100000 + Math.random() * 900000);
     
     // Calculate delivery fee if distance is provided
-    const distanceParam = req.body.distance || 0;
+    const distanceParam = sanitizeDistance(req.body.distance);
+    const destPin = parseCoords(req.body.destCoords);
+    const originPin = parseCoords(origin); // admins may set the kitchen as "lat,lng"
     
     // Try to get specific food settings first
     let pricePerKmSetting = await Setting.findOne({ where: { key: 'FOOD_PRICE_PER_KM' } });
@@ -78,9 +93,13 @@ router.post('/', protect, async (req, res) => {
       origin: origin,
       destination: deliveryAddress,
       distance: distanceParam,
+      originLat: originPin ? originPin.lat : null,
+      originLng: originPin ? originPin.lng : null,
+      destLat: destPin ? destPin.lat : null,
+      destLng: destPin ? destPin.lng : null,
       receiverAddress: deliveryAddress,
       receiverName: deliveryType === 'self' ? user.name : (receiverName || "Third Party"),
-      receiverPhone: deliveryType === 'self' ? user.phone : (receiverPhone || "N/A"),
+      receiverPhone: contactPhone,
       senderName: "Transly Kitchen",
       senderPhone: "0800-TRANSLY",
       senderEmail: "translynigeria@gmail.com",

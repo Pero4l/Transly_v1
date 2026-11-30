@@ -108,7 +108,7 @@ export default function ProfilePage() {
                     </div>
                     <div>
                       <Label htmlFor="address">Address</Label>
-                      <AddressInput id="address" value={form.address} onChange={(address) => setForm((f) => ({ ...f, address }))} placeholder="e.g. 12 Rayfield Road, Jos" />
+                      <AddressInput id="address" value={form.address} onChange={(address) => setForm((f) => ({ ...f, address }))} detectLocation placeholder="e.g. 12 Rayfield Road, Jos" />
                     </div>
                   </div>
                   <div className="flex items-center justify-end gap-3 border-t border-slate-100 bg-slate-50/50 px-6 py-4">

@@ -73,7 +73,7 @@ export default function OnboardingPage() {
         </div>
         <div>
           <Label htmlFor="address">Home or business address</Label>
-          <AddressInput id="address" value={address} onChange={setAddress} required placeholder="e.g. 12 Rayfield Road, Jos" />
+          <AddressInput id="address" value={address} onChange={setAddress} detectLocation required placeholder="e.g. 12 Rayfield Road, Jos" />
         </div>
         <Button type="submit" size="lg" className="w-full" loading={saving}>
           {saving ? "Saving…" : <>Continue <ArrowRight className="h-4 w-4" /></>}

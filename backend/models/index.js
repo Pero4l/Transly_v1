@@ -9,6 +9,8 @@ const Message = require('./Message');
 const FoodItem = require('./FoodItem');
 const FoodOrder = require('./FoodOrder');
 const FoodOrderItem = require('./FoodOrderItem');
+const Review = require('./Review');
+const Suggestion = require('./Suggestion');
 
 // Associations
 User.hasMany(Notification, { foreignKey: 'userId', as: 'notifications' });
@@ -45,10 +47,18 @@ FoodOrderItem.belongsTo(FoodItem, { foreignKey: 'foodItemId', as: 'foodItem' });
 FoodOrder.belongsTo(Shipment, { foreignKey: 'shipmentId', as: 'shipment' });
 Shipment.hasOne(FoodOrder, { foreignKey: 'shipmentId' });
 
+Shipment.hasOne(Review, { foreignKey: 'shipmentId', as: 'review' });
+Review.belongsTo(Shipment, { foreignKey: 'shipmentId', as: 'shipment' });
+User.hasMany(Review, { foreignKey: 'userId', as: 'reviews' });
+Review.belongsTo(User, { foreignKey: 'userId', as: 'user' });
+
+User.hasMany(Suggestion, { foreignKey: 'userId', as: 'suggestions' });
+Suggestion.belongsTo(User, { foreignKey: 'userId', as: 'user' });
+
 const syncDB = async () => {
   await sequelize.sync({ alter: true });
   console.log('Database schemas synchronized.');
 };
 
-module.exports = { User, DriverProfile, Shipment, Setting, Notification, Conversation, Message, FoodItem, FoodOrder, FoodOrderItem, syncDB };
+module.exports = { User, DriverProfile, Shipment, Setting, Notification, Conversation, Message, FoodItem, FoodOrder, FoodOrderItem, Review, Suggestion, syncDB };
 

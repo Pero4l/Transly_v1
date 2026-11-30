@@ -4,37 +4,33 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { toast } from "sonner";
-import { ArrowRight, Check, Crosshair, Lock, MapPin, Package, User, UserRound } from "lucide-react";
+import { ArrowRight, Check, Crosshair, Loader2, Lock, MapPin, Package, User, UserRound } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input, Label } from "@/components/ui/Input";
-import type { MapPickerProps } from "@/components/shipments/MapPicker";
+import type { MapPickerProps, PointType } from "@/components/shipments/MapPicker";
+import { AddressInput, useDetectLocation } from "@/components/ui/AddressInput";
 import { useSession } from "@/lib/sessionContext";
 import { apiFetch } from "@/lib/api";
 import { formatNaira } from "@/lib/format";
 import { cn } from "@/lib/cn";
+import { coordsLabel, geocodeAddress, pointKey, routeBetween, type LatLng, type RouteInfo } from "@/lib/geo";
 
 const MapPicker = dynamic<MapPickerProps>(() => import("@/components/shipments/MapPicker"), {
   ssr: false,
   loading: () => <div className="h-[380px] w-full animate-pulse bg-slate-100 md:h-[460px]" />,
 });
 
-const JOS_CENTER: [number, number] = [9.8965, 8.8583];
 // Mirrors the backend's fallback pricing so the quote is right even before settings load
 const DEFAULT_RATES = { BASE_FARE: 1500, PRICE_PER_KM: 500 };
 
 const PRODUCT_TYPES = ["Documents", "Electronics", "Clothing", "Food", "Groceries", "Health", "Other"];
 
-type LatLng = [number, number];
-
-function haversineKm(a: LatLng, b: LatLng) {
-  const R = 6371;
-  const dLat = ((b[0] - a[0]) * Math.PI) / 180;
-  const dLon = ((b[1] - a[1]) * Math.PI) / 180;
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos((a[0] * Math.PI) / 180) * Math.cos((b[0] * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
-}
+const rate = (v: unknown, fallback: number) => {
+  const n = parseFloat(String(v));
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+};
 
 function SectionCard({ step, title, icon: Icon, children }: { step: number; title: string; icon: React.ComponentType<{ className?: string }>; children: React.ReactNode }) {
   return (
@@ -68,12 +64,13 @@ export default function RequestPage() {
     receiverPhone: "",
     receiverAddress: "",
   });
-  const [coords, setCoords] = useState<{ origin: LatLng | null; destination: LatLng | null }>({ origin: null, destination: null });
-  const [mapCenter, setMapCenter] = useState<LatLng>(JOS_CENTER);
-  const [activeType, setActiveType] = useState<"origin" | "destination">("origin");
+  const [points, setPoints] = useState<Record<PointType, LatLng | null>>({ origin: null, destination: null });
+  const [resolving, setResolving] = useState<Record<PointType, boolean>>({ origin: false, destination: false });
+  const [focus, setFocus] = useState<LatLng | null>(null);
+  const [activeType, setActiveType] = useState<PointType>("origin");
+  const [route, setRoute] = useState<{ key: string; info: RouteInfo } | null>(null);
   const [rates, setRates] = useState(DEFAULT_RATES);
   const [loading, setLoading] = useState(false);
-  const [detecting, setDetecting] = useState(false);
   const hasDestination = useRef(false);
 
   useEffect(() => {
@@ -97,81 +94,111 @@ export default function RequestPage() {
       .then((data) => {
         if (data.success && data.settings) {
           setRates({
-            BASE_FARE: parseFloat(data.settings.BASE_FARE) || DEFAULT_RATES.BASE_FARE,
-            PRICE_PER_KM: parseFloat(data.settings.PRICE_PER_KM ?? data.settings.PRICE_PER_MILE) || DEFAULT_RATES.PRICE_PER_KM,
+            BASE_FARE: rate(data.settings.BASE_FARE, DEFAULT_RATES.BASE_FARE),
+            PRICE_PER_KM: rate(data.settings.PRICE_PER_KM ?? data.settings.PRICE_PER_MILE, DEFAULT_RATES.PRICE_PER_KM),
           });
         }
       })
       .catch(() => {});
   }, [user, sessionLoading, router, token]);
 
+  // Road distance between the pins; a result only counts if it belongs to the current pair of pins
+  const routeKey = points.origin && points.destination ? `${pointKey(points.origin)}|${pointKey(points.destination)}` : "";
+  const activeRoute = route && route.key === routeKey ? route.info : null;
+  const routeLoading = !!routeKey && !activeRoute;
+
+  useEffect(() => {
+    if (!routeKey || !points.origin || !points.destination) return;
+    let cancelled = false;
+    routeBetween(points.origin, points.destination).then((info) => {
+      if (!cancelled) setRoute({ key: routeKey, info });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [routeKey, points.origin, points.destination]);
+
   // Distance sent to the server (rounded up to whole km, as before)
-  const distance = coords.origin && coords.destination ? Math.ceil(haversineKm(coords.origin, coords.destination)) : 0;
+  const distance = activeRoute ? Math.ceil(activeRoute.km) : 0;
   const mileage = distance * rates.PRICE_PER_KM;
   const total = rates.BASE_FARE + mileage;
 
   const set = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setFormData((f) => ({ ...f, [e.target.name]: e.target.value }));
 
-  const handleLocationSelect = useCallback(
-    (lat: number, lng: number, type: "origin" | "destination", address?: string) => {
-      const label = address || `Pinned location (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
-      setCoords((prev) => ({ ...prev, [type]: [lat, lng] }));
+  const setAddressText = useCallback((type: PointType, text: string) => {
+    setFormData((prev) => (type === "origin" ? { ...prev, origin: text } : { ...prev, destination: text, receiverAddress: text }));
+  }, []);
+
+  /** A pin was set (map tap, drag, suggestion or GPS). `address` undefined = still being looked up. */
+  const handlePick = useCallback(
+    (type: PointType, point: LatLng, address?: string) => {
+      setPoints((prev) => ({ ...prev, [type]: point }));
+      setAddressText(type, address === undefined ? coordsLabel(point) : address || coordsLabel(point));
       if (type === "origin") {
-        setFormData((prev) => ({ ...prev, origin: label }));
         // Guide the user to the next pin
         if (!hasDestination.current) setActiveType("destination");
       } else {
         hasDestination.current = true;
-        setFormData((prev) => ({ ...prev, destination: label, receiverAddress: label }));
       }
     },
-    [],
+    [setAddressText],
   );
 
-  const handleDetectLocation = () => {
-    if (!navigator.geolocation) {
-      toast.error("Your browser doesn't support location detection.");
-      return;
+  const { detect, detecting } = useDetectLocation((place) => {
+    handlePick("origin", place, place.address);
+    setFocus(place);
+  });
+
+  /** Find a pin for an address that was typed rather than picked. */
+  const resolveTyped = async (type: PointType): Promise<LatLng | null> => {
+    const text = formData[type].trim();
+    if (!text) {
+      toast.error(`Set the ${type === "origin" ? "pickup" : "drop-off"} location on the map.`);
+      return null;
     }
-    setDetecting(true);
-    navigator.geolocation.getCurrentPosition(
-      async ({ coords: { latitude, longitude } }) => {
-        setMapCenter([latitude, longitude]);
-        handleLocationSelect(latitude, longitude, "origin", "Current location");
-        try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`);
-          const data = await res.json();
-          if (data.display_name) setFormData((prev) => ({ ...prev, origin: data.display_name }));
-        } catch {
-          /* keep the coordinate label */
-        }
-        setDetecting(false);
-      },
-      () => {
-        toast.error("We couldn't get your location. Check your browser's location permission.");
-        setDetecting(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000 },
-    );
+    setResolving((r) => ({ ...r, [type]: true }));
+    const hit = await geocodeAddress(text);
+    setResolving((r) => ({ ...r, [type]: false }));
+    if (!hit) {
+      toast.error(`We couldn't find "${text}". Choose a suggestion from the list or tap the spot on the map.`);
+      return null;
+    }
+    setPoints((prev) => ({ ...prev, [type]: hit }));
+    if (type === "destination") hasDestination.current = true;
+    setFocus(hit);
+    return hit;
+  };
+
+  const onAddressBlur = (type: PointType) => {
+    // Typing never moves an existing pin (people add gate/landmark notes) — only find one if it's missing
+    if (!points[type] && formData[type].trim()) resolveTyped(type);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!coords.origin || !coords.destination) {
-      toast.error("Set both pickup and drop-off on the map first.");
+    // Addresses typed without picking a suggestion still need a pin
+    const o = points.origin || (await resolveTyped("origin"));
+    const d = points.destination || (await resolveTyped("destination"));
+    if (!o || !d) return;
+    if (!activeRoute) {
+      toast.message("Still calculating the route — one moment.");
       return;
     }
     setLoading(true);
     try {
       const res = await apiFetch(
         "/shipments",
-        { method: "POST", body: JSON.stringify({ ...formData, distance, originCoords: coords.origin, destCoords: coords.destination }) },
+        { method: "POST", body: JSON.stringify({ ...formData, distance, originCoords: o, destCoords: d }) },
         token,
       );
       const data = await res.json();
       if (!res.ok || !data.success) {
-        toast.error(data.error || "We couldn't create your shipment.");
+        if (data.code === "PHONE_REQUIRED") {
+          toast.error(data.error, { action: { label: "Add phone", onClick: () => router.push("/profile") } });
+        } else {
+          toast.error(data.error || "We couldn't create your shipment.");
+        }
         return;
       }
 
@@ -191,7 +218,7 @@ export default function RequestPage() {
     }
   };
 
-  const routeReady = !!coords.origin && !!coords.destination;
+  const routeReady = !!points.origin && !!points.destination;
 
   return (
     <div className="min-h-screen bg-slate-50 pb-16">
@@ -236,11 +263,11 @@ export default function RequestPage() {
                           {t === "origin" ? "A" : "B"}
                         </span>
                         {t === "origin" ? "Pickup" : "Drop-off"}
-                        {coords[t] && <Check className="h-3 w-3 text-emerald-600" />}
+                        {points[t] && <Check className="h-3 w-3 text-emerald-600" />}
                       </button>
                     ))}
                   </div>
-                  <Button type="button" variant="outline" size="sm" onClick={handleDetectLocation} loading={detecting}>
+                  <Button type="button" variant="outline" size="sm" onClick={detect} loading={detecting} aria-label="Use my location as pickup">
                     {!detecting && <Crosshair className="h-3.5 w-3.5" />}
                     <span className="hidden sm:inline">{detecting ? "Locating…" : "Use my location"}</span>
                   </Button>
@@ -248,43 +275,48 @@ export default function RequestPage() {
               </div>
 
               <MapPicker
-                onLocationSelect={handleLocationSelect}
-                origin={coords.origin}
-                destination={coords.destination}
+                onPick={handlePick}
+                origin={points.origin}
+                destination={points.destination}
                 activeType={activeType}
-                mapCenter={mapCenter}
+                focus={focus}
+                directions={activeRoute?.directions}
               />
 
               <div className="grid gap-4 p-6 md:grid-cols-2">
-                <div>
-                  <Label htmlFor="origin">Pickup address</Label>
-                  <Input
-                    id="origin"
-                    name="origin"
-                    value={formData.origin}
-                    onChange={set}
-                    onFocus={() => setActiveType("origin")}
-                    placeholder="Set on the map above"
-                    required
-                    className={cn(activeType === "origin" && "border-slate-400")}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="destination">Drop-off address</Label>
-                  <Input
-                    id="destination"
-                    name="destination"
-                    value={formData.destination}
-                    onChange={(e) => {
-                      set(e);
-                      setFormData((f) => ({ ...f, receiverAddress: e.target.value }));
-                    }}
-                    onFocus={() => setActiveType("destination")}
-                    placeholder="Set on the map above"
-                    required
-                    className={cn(activeType === "destination" && "border-orange-400")}
-                  />
-                </div>
+                {(["origin", "destination"] as const).map((t) => (
+                  <div key={t}>
+                    <Label htmlFor={t}>{t === "origin" ? "Pickup address" : "Drop-off address"}</Label>
+                    <AddressInput
+                      id={t}
+                      name={t}
+                      value={formData[t]}
+                      onChange={(text) => setAddressText(t, text)}
+                      onPlaceSelect={(place) => {
+                        handlePick(t, place, place.address);
+                        setFocus(place);
+                      }}
+                      onFocus={() => setActiveType(t)}
+                      onBlur={() => onAddressBlur(t)}
+                      placeholder="Search, or tap the map"
+                      required
+                      className={cn(activeType === t && (t === "origin" ? "border-slate-400" : "border-orange-400"))}
+                    />
+                    <p className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-400">
+                      {resolving[t] ? (
+                        <>
+                          <Loader2 className="h-3 w-3 animate-spin" /> Finding this address…
+                        </>
+                      ) : points[t] ? (
+                        <>
+                          <MapPin className="h-3 w-3 text-emerald-600" /> Pinned on the map. Add landmarks freely; drag the pin to move it.
+                        </>
+                      ) : (
+                        "Pick a suggestion or tap the map so we know the exact spot."
+                      )}
+                    </p>
+                  </div>
+                ))}
               </div>
             </Card>
 
@@ -348,7 +380,17 @@ export default function RequestPage() {
               <div className="bg-slate-900 p-6 text-white">
                 <p className="text-sm text-slate-400">Estimated total</p>
                 <p className="mt-1 font-display text-4xl font-bold tracking-tight tabular-nums">{formatNaira(total)}</p>
-                <p className="mt-1 text-xs text-slate-400">{routeReady ? `${distance} km route` : "Set both points to calculate distance"}</p>
+                <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-400">
+                  {routeLoading ? (
+                    <>
+                      <Loader2 className="h-3 w-3 animate-spin" /> Calculating route…
+                    </>
+                  ) : activeRoute ? (
+                    activeRoute.road ? `${distance} km by road` : `About ${distance} km (estimated)`
+                  ) : (
+                    "Set both points to calculate distance"
+                  )}
+                </p>
               </div>
               <div className="space-y-3 p-6 text-sm">
                 <div className="flex justify-between">
@@ -368,8 +410,8 @@ export default function RequestPage() {
 
                 <ul className="space-y-2 pt-2 text-xs">
                   {[
-                    { ok: !!coords.origin, label: "Pickup set" },
-                    { ok: !!coords.destination, label: "Drop-off set" },
+                    { ok: !!points.origin, label: "Pickup set" },
+                    { ok: !!points.destination, label: "Drop-off set" },
                     { ok: !!formData.receiverName && !!formData.receiverPhone, label: "Receiver details" },
                   ].map((c) => (
                     <li key={c.label} className={cn("flex items-center gap-2", c.ok ? "text-emerald-700" : "text-slate-400")}>
@@ -381,7 +423,7 @@ export default function RequestPage() {
                   ))}
                 </ul>
 
-                <Button type="submit" size="lg" className="mt-3 w-full" loading={loading} disabled={!routeReady}>
+                <Button type="submit" size="lg" className="mt-3 w-full" loading={loading} disabled={!routeReady || routeLoading}>
                   {loading ? "Creating shipment…" : <>Continue to payment <ArrowRight className="h-4 w-4" /></>}
                 </Button>
                 <p className="flex items-center justify-center gap-1.5 text-xs text-slate-400">

@@ -161,8 +161,8 @@ export default function AdminSettingsPage() {
             <MoneyField id="fpk" label="Per-km rate" value={form.FOOD_PRICE_PER_KM} onChange={set("FOOD_PRICE_PER_KM")} />
             <div className="sm:col-span-2">
               <Label htmlFor="origin">Kitchen address</Label>
-              <AddressInput id="origin" value={form.FOOD_ORIGIN_LOCATION} onChange={set("FOOD_ORIGIN_LOCATION")} placeholder="Kitchen address" />
-              <p className="mt-1.5 text-xs text-slate-400">Used as the starting point for every food delivery distance.</p>
+              <AddressInput id="origin" value={form.FOOD_ORIGIN_LOCATION} onChange={set("FOOD_ORIGIN_LOCATION")} detectLocation placeholder="Kitchen address, or “lat, lng”" />
+              <p className="mt-1.5 text-xs text-slate-400">Used as the starting point for every food delivery distance. Pick a suggestion, or enter exact coordinates as “lat, lng”.</p>
             </div>
           </div>
           <div className="flex flex-col gap-3 border-t border-slate-100 bg-slate-50/60 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">

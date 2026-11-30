@@ -7,6 +7,7 @@ import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { ShipmentTimeline, RouteSummary } from "./ShipmentTimeline";
+import { ReviewCard } from "@/components/feedback/ReviewCard";
 import { useSession } from "@/lib/sessionContext";
 import { apiFetch } from "@/lib/api";
 import { formatDateTime, formatNaira, initials } from "@/lib/format";
@@ -114,6 +115,10 @@ export function ShipmentDetails({ shipment }: { shipment: Shipment }) {
             {loading ? "Opening checkout…" : "Pay now"}
           </Button>
         </div>
+      )}
+
+      {user?.role === "customer" && shipment.status === "delivered" && shipment.customerId === user.id && (
+        <ReviewCard key={shipment.id} shipmentId={shipment.id} isFood={shipment.productType === "Food"} existing={shipment.review} />
       )}
 
       <div className="grid gap-6 lg:grid-cols-3">
